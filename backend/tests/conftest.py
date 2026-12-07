@@ -101,8 +101,10 @@ def enroll_totp(client) -> str:
 
 
 def register(client, email, role="recruiter", org="Acme Logistics", enroll=True, verify=True):
-    """Register and log in. Organization admins must have 2FA to use the API, so enrol it by default, and
-    employers confirm their address by default because publishing a job requires it. Candidates stay unverified."""
+    """Register and log in. 2FA is opt-in (app.deps.totp_required), but most organization-admin tests want an
+    enrolled account by default so they can exercise the login-with-code path; pass enroll=False to test the
+    unenrolled case. Employers confirm their address by default because publishing a job requires it.
+    Candidates stay unverified."""
     r = client.post("/api/auth/register", json={
         "email": email, "password": PASSWORD, "full_name": email.split("@")[0].title(),
         "role": role, "organization_name": org if role == "recruiter" else None, "accept_terms": True})

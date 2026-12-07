@@ -1,4 +1,5 @@
-"""E-mail verification and mandatory two-factor authentication."""
+"""E-mail verification and opt-in two-factor authentication (2FA is voluntary for every role; see
+app.deps.totp_required)."""
 import re
 import time
 import uuid
@@ -131,28 +132,30 @@ def test_password_reset_proves_ownership_of_the_address():
     assert again.get("/api/auth/me").json()["email_verified"] is True
 
 
-# ---------------------------------------------------------------- mandatory two-factor
-def test_organization_admin_is_locked_out_of_everything_until_two_factor_is_enrolled():
+# ---------------------------------------------------------------- optional two-factor (2026-11-30: opt-in for everyone)
+def test_organization_admin_is_never_locked_out_but_can_opt_into_two_factor():
     email = f"adm-{u()}@tfa.example.org"
     c = TestClient(app)
     me = register(c, email, org="Tfa Org", enroll=False, verify=False)
-    assert me["totp_setup_required"] is True and me["organization"]["role"] == "org_admin"
+    assert me["totp_setup_required"] is False and me["organization"]["role"] == "org_admin"
+    # never forced into the TOTP setup flow: everything works immediately, no 2FA required
     for method, path in [("get", "/api/jobs"), ("post", "/api/jobs"), ("get", "/api/org"), ("get", "/api/org/analytics"),
                          ("get", "/api/org/members")]:
         r = getattr(c, method)(path) if method == "get" else c.post(path, json=JOB)
-        assert r.status_code == 403 and r.json()["detail"] == "totp_setup_required", path
-    assert c.get("/api/auth/me").status_code == 200  # status and enrolment stay reachable
+        assert r.status_code == 200, (path, r.text)
 
+    # but can still turn it on voluntarily (reusing the same enrolment helper as before)
     secret = enroll_totp(c)
-    assert c.get("/api/jobs").status_code == 200
     me = c.get("/api/auth/me").json()
     assert me["totp_enabled"] is True and me["totp_setup_required"] is False
+    assert c.get("/api/jobs").status_code == 200
 
-    # the factor cannot be removed while the role requires it
+    # and can turn it back off at will: it is optional, not mandatory, for this role
     r = c.post("/api/auth/totp/disable", json={"email": email, "password": PASSWORD})
-    assert r.status_code == 403 and c.get("/api/auth/me").json()["totp_enabled"] is True
+    assert r.status_code == 200 and c.get("/api/auth/me").json()["totp_enabled"] is False
 
-    # logging in now needs the code
+    # once (re-)enabled, logging in still needs the code, exactly like before
+    secret = enroll_totp(c)
     other = TestClient(app)
     r = other.post("/api/auth/login", json={"email": email, "password": PASSWORD})
     assert r.status_code == 401 and r.json()["detail"] == "totp_required"
@@ -162,7 +165,7 @@ def test_organization_admin_is_locked_out_of_everything_until_two_factor_is_enro
     assert r.status_code == 200 and other.get("/api/jobs").status_code == 200
 
 
-def test_platform_admin_needs_two_factor_but_plain_recruiters_and_candidates_do_not():
+def test_platform_admin_recruiters_and_candidates_are_all_totp_optional():
     suffix = u()
     with session_factory()() as db:
         db.add(User(email=f"root-{suffix}@tfa.example.org", password_hash=hash_password(PASSWORD), full_name="Root",
@@ -177,8 +180,10 @@ def test_platform_admin_needs_two_factor_but_plain_recruiters_and_candidates_do_
 
     admin = TestClient(app)
     assert admin.post("/api/auth/login", json={"email": f"root-{suffix}@tfa.example.org", "password": PASSWORD}).status_code == 200
+    assert admin.get("/api/auth/me").json()["totp_setup_required"] is False
     r = admin.get("/api/admin/stats")
-    assert r.status_code == 403 and r.json()["detail"] == "totp_setup_required"
+    assert r.status_code == 200  # platform admins are not locked out either
+    # a platform admin can still opt in voluntarily
     enroll_totp(admin)
     assert admin.get("/api/admin/stats").status_code == 200
 
@@ -192,7 +197,7 @@ def test_platform_admin_needs_two_factor_but_plain_recruiters_and_candidates_do_
     assert cand.get("/api/candidate/profile").status_code == 200
 
 
-def test_promoting_a_member_to_admin_requires_two_factor_from_then_on():
+def test_promoting_a_member_to_admin_does_not_force_two_factor():
     suffix = u()
     owner = TestClient(app)
     register(owner, f"own-{suffix}@tfa.example.org", org=f"Promo {suffix}")
@@ -204,8 +209,13 @@ def test_promoting_a_member_to_admin_requires_two_factor_from_then_on():
     assert invited.post("/api/auth/reset", json={"token": token, "password": "a-brand-new-password"}).status_code == 200
     assert invited.post("/api/auth/login", json={"email": f"new-{suffix}@tfa.example.org", "password": "a-brand-new-password"}).status_code == 200
     r = invited.get("/api/jobs")
-    assert r.status_code == 403 and r.json()["detail"] == "totp_setup_required"
-    assert invited.get("/api/auth/me").json()["email_verified"] is True  # invitation link proved the address
+    assert r.status_code == 200  # the newly promoted org_admin is not locked out either
+    me = invited.get("/api/auth/me").json()
+    assert me["totp_setup_required"] is False
+    assert me["email_verified"] is True  # invitation link proved the address
+    # still free to opt in, same as any other org_admin
+    enroll_totp(invited)
+    assert invited.get("/api/auth/me").json()["totp_enabled"] is True
 
 
 # ---------------------------------------------------------------- replacing the second factor

@@ -1,9 +1,10 @@
 import { cookies } from "next/headers";
 import { Locale, translate } from "./i18n";
 
+// French and Arabic are temporarily blocked (not removed): translations stay in the dictionaries,
+// but only "en" is served while the English-first pass is in progress.
 export async function getLocale(): Promise<Locale> {
-  const v = (await cookies()).get("tm_locale")?.value;
-  return v === "en" || v === "ar" ? v : "fr";
+  return "en";
 }
 
 export async function getT() {

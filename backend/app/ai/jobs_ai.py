@@ -30,6 +30,49 @@ _COUNTRY_OF = {"casablanca": "Maroc", "rabat": "Maroc", "marrakech": "Maroc", "t
                "montreal": "Canada", "dubai": "UAE", "london": "UK", "berlin": "Deutschland", "madrid": "España",
                "barcelona": "España"}
 _NICE = re.compile(r"souhaite|nice to have|atout|un plus|bonus|apprecie|ideally|ideal|preferred|serait un plus|يفضل")
+# Conversational lead-ins ("We need a Junior QA Engineer...", "Nous recherchons un Développeur...") that
+# precede a role name in free-form chat input, as opposed to a structured pasted posting where the title
+# sits alone on the first line. Each branch swallows its own (possibly elided, "d'un") article so the
+# captured role phrase starts right after it.
+_TITLE_LEADIN = re.compile(
+    r"\b(?:"
+    r"we(?:'re| are)?\s+looking for\s+(?:an?\s+)?"
+    r"|we(?:'re| are)?\s+seeking\s+(?:an?\s+)?"
+    r"|we(?:'re| are)?\s+hiring\s+(?:an?\s+)?"
+    r"|we\s+need\s+(?:an?\s+)?"
+    r"|hiring\s+(?:an?\s+)?"
+    r"|seeking\s+(?:an?\s+)?"
+    r"|looking for\s+(?:an?\s+)?"
+    r"|need\s+(?:an?\s+)?"
+    r"|nous\s+recherchons\s+(?:un[e]?\s+)?"
+    r"|nous\s+cherchons\s+(?:un[e]?\s+)?"
+    r"|nous\s+sommes\s+a\s+la\s+recherche\s+d['’](?:un[e]?\s+)?"
+    r"|nous\s+avons\s+besoin\s+d['’](?:un[e]?\s+)?"
+    r"|recherchons\s+(?:un[e]?\s+)?"
+    r"|cherchons\s+(?:un[e]?\s+)?"
+    r")",
+    re.IGNORECASE,
+)
+# Clause boundary where the role phrase stops: punctuation, or a following location/contract mention.
+_TITLE_STOP = re.compile(
+    r"\s*(?:,|\.|;|\bin\b|\bà\b|\bat\b|\bfor\b|\bbased in\b|"
+    r"\b(?:permanent|fixed[- ]term|freelance|internship|apprenticeship|contract|cdi|cdd|stage|stagiaire)\b)",
+    re.IGNORECASE,
+)
+
+
+def _conversational_title(first_line: str) -> str:
+    """Pull just the role name out of a conversational lead-in sentence, e.g.
+    "We need a Junior QA Engineer in Casablanca, permanent contract..." -> "Junior QA Engineer".
+    Returns "" when the line doesn't start with a recognised conversational lead-in, so the caller
+    falls back to treating the whole line as the title (the structured-paste case)."""
+    m = _TITLE_LEADIN.search(first_line)
+    if not m:
+        return ""
+    rest = first_line[m.end():]
+    stop = _TITLE_STOP.search(rest)
+    title = (rest[: stop.start()] if stop else rest).strip(" .,;:-")
+    return title if 2 <= len(title) <= 80 else ""
 _REQ_HEAD = re.compile(r"profil|requirements|qualifications|competences requises|what we expect|you have|vous avez|"
                        r"prerequis|المؤهلات|المتطلبات")
 _MIS_HEAD = re.compile(r"missions?|responsab|responsibilit|what you will do|vos taches|role|المهام")
@@ -56,7 +99,10 @@ def extract_job_rules(text: str) -> dict:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if lines:
         first = re.sub(r"(?i)^(offre d'emploi|job (offer|posting|title)|poste|intitule|titre)\s*[:\-–]\s*", "", lines[0])
-        if len(first) <= 110:
+        conv_title = _conversational_title(first)
+        if conv_title:
+            d["title"] = conv_title
+        elif len(first) <= 110:
             d["title"] = first.strip(" #*")
     d["description"] = text.strip()[:6000]
 

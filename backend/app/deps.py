@@ -21,11 +21,10 @@ def current_user_optional(request: Request, db: Session = Depends(get_db)) -> Us
 
 
 def totp_required(db: Session, user: User) -> bool:
-    """Two-factor authentication is mandatory for platform admins and organization admins."""
-    if user.role == "platform_admin":
-        return True
-    if user.role == "recruiter":
-        return db.scalar(select(Membership.id).where(Membership.user_id == user.id, Membership.role == "org_admin")) is not None
+    """Deliberate product decision (2026-11-30): two-factor authentication is opt-in only, for every role.
+    Nobody is forced to enrol; anyone can turn it on voluntarily from account settings. Kept as a function
+    (rather than inlined `False`) so a future policy change has a single place to reintroduce a mandatory
+    rule for specific roles."""
     return False
 
 

@@ -76,7 +76,8 @@ gcp|cloud|Google Cloud Platform|Google Cloud Platform|gcp,google cloud,bigquery
 cybersecurity||Cybersecurity|Cybersécurité|sécurité informatique,information security,infosec,sécurité des systèmes d'information,pentest,soc,owasp,iso 27001,الأمن السيبراني
 networking||Computer networking|Réseaux informatiques|réseaux,network administration,administration réseau,tcp/ip,cisco,ccna,vpn,firewall,شبكات
 sysadmin||System administration|Administration système|administrateur système,system administrator,windows server,active directory,vmware,virtualisation
-testing|programming|Software testing|Tests logiciels|qa,quality assurance,test automation,tests automatisés,selenium,cypress,playwright,pytest,junit,recette
+testing|programming|Software testing|Tests logiciels|qa,quality assurance,test automation,tests automatisés,cypress,playwright,pytest,junit,recette
+selenium|testing|Selenium|Selenium|selenium webdriver
 agile||Agile methods|Méthodes agiles|agile,scrum,kanban,scrum master,safe,sprint
 project_management||Project management|Gestion de projet|project manager,chef de projet,pilotage de projet,pmp,prince2,planning,gestion de projets,إدارة المشاريع
 product_management||Product management|Gestion de produit|product owner,product manager,roadmap,backlog

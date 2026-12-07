@@ -113,6 +113,7 @@ export const ar: Record<string, string> = {
   "The current authenticator keeps working until you confirm the new one.": "يستمر تطبيق المصادقة الحالي في العمل حتى تؤكد الجديد.",
   "The current authentication code is required to replace the authenticator": "رمز المصادقة الحالي مطلوب لاستبدال تطبيق المصادقة",
   "Mandatory for organization administrators.": "إلزامي لمديري المؤسسات.",
+  "Add an authenticator app for extra protection (optional).": "أضف تطبيق مصادقة لحماية إضافية (اختياري).",
   // ---- application page
   "Anonymous screening is on: identity appears once you advance this candidate.": "الفرز المجهول مفعّل: تظهر الهوية بمجرد ترقية هذا المترشح.",
   "This candidate asked for a human review. Examine the application individually; it cannot be rejected in a batch.": "طلب هذا المترشح مراجعة بشرية. ادرس طلبه فرديا؛ لا يمكن رفضه ضمن مجموعة.",

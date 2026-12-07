@@ -70,15 +70,15 @@ export default async function JobPage({ params }: { params: Promise<{ slug: stri
         <section className="card space-y-4">
           <h2 className="h2">{t("About the job")}</h2>
           <p className="whitespace-pre-line text-sm leading-relaxed text-slate-700">{d.description}</p>
-          {d.missions.length > 0 && (<><h3 className="font-semibold">{t("Missions")}</h3>
+          {!!d.missions?.length && (<><h3 className="font-semibold">{t("Missions")}</h3>
             <ul className="list-disc space-y-1 ps-5 text-sm text-slate-700">{d.missions.map((m) => <li key={m}>{m}</li>)}</ul></>)}
-          {d.requirements.length > 0 && (<><h3 className="font-semibold">{t("Requirements")}</h3>
+          {!!d.requirements?.length && (<><h3 className="font-semibold">{t("Requirements")}</h3>
             <ul className="list-disc space-y-1 ps-5 text-sm text-slate-700">{d.requirements.map((r) => <li key={r.id}>{r.text}</li>)}</ul></>)}
-          {d.skills_required.length > 0 && (<><h3 className="font-semibold">{t("Required skills")}</h3>
+          {!!d.skills_required?.length && (<><h3 className="font-semibold">{t("Required skills")}</h3>
             <div className="flex flex-wrap gap-2">{d.skills_required.map((s) => <span key={s} className="chip bg-brand-50 text-brand-700">{s}</span>)}</div></>)}
-          {d.skills_nice.length > 0 && (<><h3 className="font-semibold">{t("Nice to have")}</h3>
+          {!!d.skills_nice?.length && (<><h3 className="font-semibold">{t("Nice to have")}</h3>
             <div className="flex flex-wrap gap-2">{d.skills_nice.map((s) => <span key={s} className="chip">{s}</span>)}</div></>)}
-          {d.languages.length > 0 && (<><h3 className="font-semibold">{t("Languages")}</h3>
+          {!!d.languages?.length && (<><h3 className="font-semibold">{t("Languages")}</h3>
             <div className="flex flex-wrap gap-2">{d.languages.map((l) => <span key={l.code} className="chip">{t(LANGS[l.code] || l.code)} · {l.level}</span>)}</div></>)}
         </section>
         {job.organization.description && (

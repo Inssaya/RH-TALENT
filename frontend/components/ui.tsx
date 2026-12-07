@@ -13,7 +13,7 @@ export function ScoreBadge({ score }: { score: number | null | undefined }) {
   return <span className={`inline-flex min-w-12 justify-center rounded-md px-2 py-1 text-sm font-semibold tabular-nums ${cls}`}>{Math.round(score)}</span>;
 }
 
-export function Bar({ value, label }: { value: number; label: string }) {
+export function Bar({ value, label, display }: { value: number; label: string; display?: string }) {
   const pct = Math.round(value * 100);
   return (
     <div className="grid grid-cols-[9rem_1fr_3rem] items-center gap-2 text-sm">
@@ -21,7 +21,7 @@ export function Bar({ value, label }: { value: number; label: string }) {
       <div className="h-2 rounded bg-slate-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
         <div className="h-2 rounded bg-brand-600" style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-end tabular-nums text-slate-700">{pct}%</span>
+      <span className="text-end tabular-nums text-slate-700">{display ?? `${pct}%`}</span>
     </div>
   );
 }
@@ -56,10 +56,15 @@ export function Spinner() {
   return <div className="py-10 text-center text-sm text-slate-500" role="status">…</div>;
 }
 
+const ROLE_HOME: Record<string, string> = { recruiter: "/recruiter", platform_admin: "/admin", candidate: "/candidate" };
+
 export function useGuard(role: "candidate" | "recruiter" | "platform_admin") {
   const { user } = useApp();
   if (typeof window !== "undefined" && user === null) window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
   // Organization and platform admins must enrol two-factor authentication before anything else.
   if (typeof window !== "undefined" && user?.totp_setup_required) { window.location.href = "/security"; return null; }
+  // Logged in, but the wrong role for this page (e.g. a recruiter hitting /admin): send them back to
+  // their own home instead of leaving the page spinning forever on a 401 it can never recover from.
+  if (typeof window !== "undefined" && user && user.role !== role) { window.location.href = ROLE_HOME[user.role] || "/"; return null; }
   return user && user.role === role ? user : null;
 }

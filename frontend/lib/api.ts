@@ -32,6 +32,13 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
     try {
       detail = (await res.json()).detail;
     } catch {}
+    // A 401 from any endpoint other than /auth/* means the session cookie is missing or expired
+    // (the /auth/* routes also use 401 for "wrong password"/"wrong code", which is a normal, expected
+    // validation error the caller already shows inline, not a session problem). Send the user back to
+    // login instead of leaving a page stuck on a silent 401 or a raw "Authentication required" string.
+    if (res.status === 401 && !path.startsWith("/auth") && typeof window !== "undefined") {
+      window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+    }
     throw new ApiError(res.status, message(detail));
   }
   return res.status === 204 ? (undefined as T) : res.json();

@@ -166,6 +166,7 @@ export const fr: Record<string, string> = {
   "Confirm your e-mail address to become visible to recruiters or receive job alerts.": "Confirmez votre adresse e-mail pour être visible des recruteurs ou recevoir des alertes emploi.",
   "Continue": "Continuer", "E-mail confirmation": "Confirmation de l'e-mail", "Link sent.": "Lien envoyé.",
   "Mandatory for organization administrators.": "Obligatoire pour les administrateurs d'organisation.",
+  "Add an authenticator app for extra protection (optional).": "Ajoutez une application d'authentification pour une protection supplémentaire (facultatif).",
   "Please confirm your e-mail address: we sent you a link.": "Veuillez confirmer votre adresse e-mail : nous vous avons envoyé un lien.",
   "Send the link again": "Renvoyer le lien", "Sign in and request a new link from the banner at the top of the page.": "Connectez-vous et demandez un nouveau lien depuis le bandeau en haut de la page.",
   "Your account stays locked until you finish this step.": "Votre compte reste verrouillé tant que vous n'avez pas terminé cette étape.",

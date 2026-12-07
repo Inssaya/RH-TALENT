@@ -20,7 +20,8 @@ _PHONE = re.compile(r"(?<![\d/.-])(?:\+|00)?\d[\d\s().-]{7,16}\d(?!\d)")
 _HEADERS = {
     "experience": ["experience professionnelle", "experiences professionnelles", "experience", "experiences",
                    "parcours professionnel", "work experience", "professional experience", "employment history",
-                   "employment", "work history", "الخبرة المهنية", "الخبرات المهنية", "الخبرة", "الخبرات"],
+                   "employment", "work history", "internships", "internship", "stages", "stage",
+                   "الخبرة المهنية", "الخبرات المهنية", "الخبرة", "الخبرات"],
     "education": ["formation", "formations", "education", "diplomes", "etudes", "cursus", "academic background",
                   "formation academique", "التعليم", "الدراسة", "المؤهلات العلمية", "المؤهلات"],
     "skills": ["competences", "competences techniques", "skills", "technical skills", "technologies",
@@ -28,7 +29,12 @@ _HEADERS = {
     "languages": ["langues", "languages", "اللغات"],
     "summary": ["profil", "profile", "summary", "resume", "a propos", "about", "objectif", "objective", "نبذة", "الملف الشخصي"],
     "other": ["centres d'interet", "interests", "loisirs", "hobbies", "certifications", "projets", "projects",
-              "references", "الهوايات", "الشهادات"],
+              "key projects", "references", "الهوايات", "الشهادات"],
+    # Sidebar name/address/phone/email block: recognised just so it stops polluting "header"
+    # (and therefore the title heuristic below); nothing in extract_rules() reads this bucket.
+    "contact": ["contact", "contacts", "coordonnees", "coordonnees personnelles", "informations personnelles",
+                "informations de contact", "personal information", "contact information",
+                "معلومات الاتصال", "بيانات الاتصال"],
 }
 _MONTHS = {m: i for i, names in enumerate([
     ["jan", "janv", "janvier", "january", "يناير"], ["feb", "fev", "fevr", "fevrier", "february", "فبراير"],
@@ -75,15 +81,37 @@ _LEVELS = [
 CEFR = ["A1", "A2", "B1", "B2", "C1", "C2"]
 
 
+def _collapse_spaced(line: str) -> str:
+    """Collapse a letter-spaced styled heading ("C O N T A C T") back into one word.
+
+    A common PDF font-kerning artifact on bold/styled headings puts a single space between
+    every character. Only lines that are mostly single-character tokens are touched, so a
+    genuinely short multi-word line ("A propos", "Key Projects") is left alone."""
+    words = line.split()
+    if len(words) < 3 or sum(1 for w in words if len(w) == 1) / len(words) < 0.6:
+        return line
+    collapsed = re.sub(r"(?<=\b\w) (?=\w\b)", "", line)
+    return re.sub(r" {2,}", " ", collapsed)
+
+
 def split_sections(text: str) -> dict[str, str]:
     """Split a CV into coarse sections using multilingual header keywords."""
     lookup = {fold(k): sec for sec, kws in _HEADERS.items() for k in kws}
+    # Fallback keyed on the alias with its internal spaces removed too: when a two-word heading like
+    # "TECHNICAL SKILLS" is letter-spaced ("T E C H N I C A L S K I L L S"), uniform single-space PDF
+    # kerning gives no way to tell the original word boundary from the inter-letter spacing, so
+    # _collapse_spaced() legitimately collapses it all the way down to "TECHNICALSKILLS".
+    lookup_nospace = {fold(k).replace(" ", ""): sec for sec, kws in _HEADERS.items() for k in kws}
     sections: dict[str, list[str]] = {"header": []}
     current = "header"
     for line in text.splitlines():
-        key = fold(line).strip(" :-–—#*|•_=\t")
-        if key and len(key) <= 40 and key in lookup:
-            current = lookup[key]
+        collapsed = _collapse_spaced(line)
+        key = fold(collapsed).strip(" :-–—#*|•_=\t")
+        matched = lookup.get(key) if key and len(key) <= 40 else None
+        if matched is None and collapsed != line:
+            matched = lookup_nospace.get(key.replace(" ", "")) if key else None
+        if matched:
+            current = matched
             sections.setdefault(current, [])
             continue
         sections.setdefault(current, []).append(line)

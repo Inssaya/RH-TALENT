@@ -6,6 +6,9 @@ from sqlalchemy import Text, func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import audit, emailer
+from ..ai import parsing
+from ..ai.embeddings import embed
+from ..ai.extraction import extract_profile
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user_optional
@@ -13,6 +16,7 @@ from ..models import Applicant, Application, Job, JobVersion, Organization, User
 from ..ratelimit import client_ip, hit, limiter
 from ..services import (
     FINAL,
+    antivirus,
     application_by_token,
     candidate_status,
     erase_application,
@@ -43,22 +47,38 @@ def public_job(job: Job, org: Organization, draft: dict | None = None) -> dict:
 
 @router.get("/jobs")
 def search(q: str = "", city: str = "", remote: str = "", contract: str = "", page: int = 1,
-           db: Session = Depends(get_db)):
+           mode: str = "", db: Session = Depends(get_db)):
     page = max(1, min(page, 500))
     stmt = (select(Job, Organization).join(Organization, Organization.id == Job.organization_id)
             .join(JobVersion, (JobVersion.job_id == Job.id) & (JobVersion.number == Job.current_version))
             .where(Job.status == "published", Organization.status == "active"))
-    if q.strip():
-        like = f"%{q.strip()[:80]}%"
-        stmt = stmt.where(or_(Job.title.ilike(like), Organization.name.ilike(like),
-                              JobVersion.draft["description"].astext.ilike(like),
-                              func.cast(JobVersion.draft["skills_required"], Text).ilike(like)))
     if city.strip():
         stmt = stmt.where(Job.city.ilike(f"%{city.strip()[:60]}%"))
     if remote in ("onsite", "hybrid", "remote"):
         stmt = stmt.where(Job.remote == remote)
     if contract:
         stmt = stmt.where(Job.contract_type == contract)
+
+    # "AI search": semantic match on free-text query, reusing the exact pgvector pattern proven in
+    # matching.recommend_jobs (JobVersion.embedding.cosine_distance). Works with any configured
+    # embeddings provider, including the default dependency-free "hash" one. Falls back to the plain
+    # ILIKE path below when mode isn't "ai" or there's no query text to embed.
+    #
+    # Unlike the keyword path, this doesn't paginate the full set: like matching.recommend_jobs, it
+    # returns only the top AI_MATCH_LIMIT nearest jobs by cosine distance (best matches, not "everything
+    # reordered"), so `total` reflects what's actually returned rather than every published job.
+    if mode == "ai" and q.strip():
+        AI_MATCH_LIMIT = 20
+        query_emb = embed(q.strip()[:4000])
+        rows = db.execute(stmt.order_by(JobVersion.embedding.cosine_distance(query_emb))
+                          .limit(AI_MATCH_LIMIT)).all()
+        return {"total": len(rows), "page": 1, "items": [public_job(j, o) for j, o in rows]}
+
+    if q.strip():
+        like = f"%{q.strip()[:80]}%"
+        stmt = stmt.where(or_(Job.title.ilike(like), Organization.name.ilike(like),
+                              JobVersion.draft["description"].astext.ilike(like),
+                              func.cast(JobVersion.draft["skills_required"], Text).ilike(like)))
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.execute(stmt.order_by(Job.published_at.desc()).offset((page - 1) * 20).limit(20)).all()
     return {"total": total, "page": page, "items": [public_job(j, o) for j, o in rows]}
@@ -126,6 +146,39 @@ def create_application(db: Session, job: Job, *, email: str, full_name: str, pho
                           org=job.organization.name, link=tracking_link(app, token),
                           days=get_settings().magic_link_days)
     return app, token
+
+
+@router.post("/jobs/{slug}/extract-cv")
+async def extract_cv(slug: str, request: Request, turnstile: str | None = Form(None),
+                     file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Guest-apply step 1: parse a CV in memory only (no DB row, no stored file) and return the
+    name/e-mail/phone a guest can review and edit before actually applying. Turnstile-gated and
+    rate-limited since this runs the full parse+LLM-extraction pipeline, the expensive part of
+    the flow. Nothing here is persisted; the guest re-sends the same file to /apply to confirm."""
+    ip = client_ip(request)
+    if not hit(f"extract:{ip}", 5, 3600):
+        raise HTTPException(429, "Too many attempts, please retry later")
+    _turnstile(turnstile, ip)
+    job = db.scalar(select(Job).where(Job.slug == slug, Job.status == "published"))
+    if not job:
+        raise HTTPException(404, "This job is not open")
+    data = await file.read(get_settings().max_upload_mb * 1024 * 1024 + 1)
+    if len(data) > get_settings().max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, f"File larger than {get_settings().max_upload_mb} MB")
+    if not data:
+        raise HTTPException(422, "Empty file")
+    try:
+        parsing.sniff(data, file.filename or "cv")
+    except parsing.UnsupportedFile as exc:
+        raise HTTPException(415, f"Unsupported file: {exc}") from exc
+    if antivirus(data) == "infected":
+        raise HTTPException(422, "The file was rejected by the antivirus")
+    parsed = parsing.parse_document(data, file.filename or "cv")
+    if parsed.quality == 0 and not parsed.text:
+        raise HTTPException(422, "We could not read this document. Try a PDF or DOCX file.")
+    profile, _degraded = extract_profile(parsed.text, job.organization_id)
+    return {"full_name": profile.get("full_name", ""), "email": profile.get("email", ""),
+           "phone": profile.get("phone", "")}
 
 
 @router.post("/jobs/{slug}/apply")

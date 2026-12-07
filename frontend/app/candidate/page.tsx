@@ -5,8 +5,40 @@ import { api, ApiError } from "@/lib/api";
 import { useApp } from "@/components/Providers";
 import JobCard, { PublicJob } from "@/components/JobCard";
 import TrackingDetail, { Tracking } from "@/components/TrackingDetail";
-import { Alert, Spinner, StatusChip, useGuard } from "@/components/ui";
+import { Alert, Bar, Spinner, STATUS_LABEL, StatusChip, useGuard } from "@/components/ui";
 import { LANGS } from "@/lib/labels";
+
+type Stats = {
+  total: number; this_month: number; accepted: number; rejected: number;
+  by_status: Record<string, number>; by_month: { month: string; count: number }[];
+};
+
+// Candidate-facing status buckets (see backend services.candidate_status), in the order they appear
+// in the breakdown below. "accepted"/"rejected" above are just the retained/not_retained counts.
+const STATUS_ORDER = ["in_review", "interview", "retained", "not_retained", "withdrawn"];
+
+function StatCard({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
+      <div className="text-2xl font-semibold tabular-nums text-slate-900">{value}</div>
+      <div className="text-xs text-slate-600">{label}</div>
+    </div>
+  );
+}
+
+// Zero-dependency inline SVG sparkline for the month-over-month trend (no charting library).
+function Sparkline({ data }: { data: { month: string; count: number }[] }) {
+  const max = Math.max(1, ...data.map((d) => d.count));
+  const w = 220, h = 44, pad = 4, step = data.length > 1 ? (w - pad * 2) / (data.length - 1) : 0;
+  const y = (v: number) => h - pad - (v / max) * (h - pad * 2);
+  const pts = data.map((d, i) => `${pad + i * step},${y(d.count)}`).join(" ");
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Applications per month" className="text-brand-600">
+      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      {data.map((d, i) => <circle key={d.month} cx={pad + i * step} cy={y(d.count)} r={2.5} fill="currentColor" />)}
+    </svg>
+  );
+}
 
 export default function Candidate() {
   const { t } = useApp();
@@ -14,6 +46,7 @@ export default function Candidate() {
   const [profile, setProfile] = useState<any>(null);
   const [recs, setRecs] = useState<PublicJob[]>([]);
   const [apps, setApps] = useState<(Tracking & { id: string })[]>([]);
+  const [stats, setStats] = useState<Stats | null>(null);
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -21,6 +54,7 @@ export default function Candidate() {
     const p = await api("/candidate/profile");
     setProfile(p);
     api("/candidate/applications").then(setApps);
+    api("/candidate/stats").then(setStats);
     if (p.exists) api("/candidate/recommendations").then(setRecs);
   }, []);
   useEffect(() => { if (user) load(); }, [user, load]);
@@ -45,6 +79,31 @@ export default function Candidate() {
     <div className="space-y-6">
       <h1 className="h1">{t("My space")}</h1>
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      {stats && (
+        <section className="card space-y-4">
+          <h2 className="h2">{t("My activity")}</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <StatCard label={t("Total applications")} value={stats.total} />
+            <StatCard label={t("This month")} value={stats.this_month} />
+            <StatCard label={t("Accepted")} value={stats.accepted} />
+            <StatCard label={t("Rejected")} value={stats.rejected} />
+          </div>
+          {stats.total > 0 && (
+            <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-center">
+              <div className="space-y-1.5">
+                {STATUS_ORDER.filter((k) => stats.by_status[k]).map((k) => (
+                  <Bar key={k} label={t(STATUS_LABEL[k] || k)} value={(stats.by_status[k] || 0) / stats.total}
+                       display={String(stats.by_status[k] || 0)} />
+                ))}
+              </div>
+              <div className="flex flex-col items-center gap-1">
+                <Sparkline data={stats.by_month} />
+                <span className="text-xs text-slate-500">{t("Applications per month")}</span>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
       <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
         <section className="card space-y-3">
           <h2 className="h2">{t("My profile")}</h2>

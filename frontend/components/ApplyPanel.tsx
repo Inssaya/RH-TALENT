@@ -6,6 +6,8 @@ import { useApp } from "./Providers";
 import Turnstile, { turnstileEnabled } from "./Turnstile";
 import { Alert } from "./ui";
 
+type Extracted = { full_name: string; email: string; phone: string };
+
 export default function ApplyPanel({ slug, open }: { slug: string; open: boolean }) {
   const { t, user, locale } = useApp();
   const [busy, setBusy] = useState(false);
@@ -13,6 +15,11 @@ export default function ApplyPanel({ slug, open }: { slug: string; open: boolean
   const [done, setDone] = useState<{ token?: string } | null>(null);
   const [cfToken, setCfToken] = useState("");
   const onCfToken = useCallback((t: string) => setCfToken(t), []);
+
+  // Guest flow, step 1: hold the picked CV file and the extracted preview across the two steps,
+  // so the guest never has to re-pick the file to confirm.
+  const [cv, setCv] = useState<File | null>(null);
+  const [extracted, setExtracted] = useState<Extracted | null>(null);
 
   if (!open) return <div className="card"><Alert kind="info">{t("This job is closed.")}</Alert></div>;
   if (done) {
@@ -36,10 +43,28 @@ export default function ApplyPanel({ slug, open }: { slug: string; open: boolean
     } finally { setBusy(false); }
   };
 
-  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+  // Guest step 1: send the CV alone to extract-cv, get back an editable preview.
+  const analyze = async () => {
+    if (!cv) { setError(t("Choose a CV file first.")); return; }
+    setBusy(true); setError("");
+    try {
+      const fd = new FormData();
+      fd.set("file", cv);
+      if (cfToken) fd.set("turnstile", cfToken);
+      const r = await api<Extracted>(`/public/jobs/${slug}/extract-cv`, { method: "POST", body: fd });
+      setExtracted(r);
+    } catch (e) {
+      setError(e instanceof ApiError ? t(String(e.detail)) : t("Something went wrong"));
+    } finally { setBusy(false); }
+  };
+
+  // Guest step 2: resubmit the SAME held File plus the (possibly edited) fields to the unchanged /apply endpoint.
+  const confirm = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!cv) { setError(t("Choose a CV file first.")); return; }
     setBusy(true); setError("");
     const fd = new FormData(e.currentTarget);
+    fd.set("file", cv);
     fd.set("locale", locale);
     fd.set("consent", fd.get("consent") ? "true" : "false");
     if (cfToken) fd.set("turnstile", cfToken);
@@ -64,29 +89,42 @@ export default function ApplyPanel({ slug, open }: { slug: string; open: boolean
           <button className="btn-primary w-full" onClick={oneClick} disabled={busy || !user.email_verified}>{t("Apply in one click")}</button>
           {!user.email_verified && <Alert kind="warning">{t("Confirm your e-mail address (link sent at sign-up) to apply in one click.")}</Alert>}
           <p className="muted">{t("Uses the CV of your profile.")} <Link href="/candidate" className="text-brand-700 underline">{t("My space")}</Link></p>
-          <hr className="border-slate-200" />
-          <p className="muted">{t("Or apply with another CV:")}</p>
         </>
       )}
-      <form onSubmit={submit} className="space-y-3">
-        <div><label className="label" htmlFor="full_name">{t("Full name")}</label>
-          <input id="full_name" name="full_name" required minLength={2} className="input" autoComplete="name" defaultValue={user?.full_name} /></div>
-        <div><label className="label" htmlFor="email">{t("E-mail")}</label>
-          <input id="email" name="email" type="email" required className="input" autoComplete="email" defaultValue={user?.email} /></div>
-        <div><label className="label" htmlFor="phone">{t("Phone (optional)")}</label>
-          <input id="phone" name="phone" type="tel" className="input" autoComplete="tel" /></div>
-        <div><label className="label" htmlFor="file">{t("CV (PDF, Word, photo or scan, 10 MB max)")}</label>
-          <input id="file" name="file" type="file" required className="input"
-                 accept=".pdf,.docx,.odt,.rtf,.txt,.png,.jpg,.jpeg,application/pdf,image/*" /></div>
-        <label className="flex items-start gap-2 text-sm text-slate-600">
-          <input type="checkbox" name="consent" required className="mt-1" />
-          <span>{t("I have read the privacy notice and agree that my application is processed for this job. An AI ranks applications; a human takes every decision.")}{" "}
-            <Link href="/legal/privacy" className="text-brand-700 underline" target="_blank">{t("Privacy and your rights")}</Link></span>
-        </label>
-        <Turnstile onToken={onCfToken} />
-        <button className="btn-primary w-full" disabled={busy || (turnstileEnabled() && !cfToken)}>{busy ? "…" : t("Send my application")}</button>
-        <p className="muted">{t("No account needed.")}</p>
-      </form>
+      {!user && !extracted && (
+        <div className="space-y-3">
+          <div>
+            <label className="label" htmlFor="cv-file">{t("CV (PDF, Word, photo or scan, 10 MB max)")}</label>
+            <input id="cv-file" type="file" className="input"
+                   accept=".pdf,.docx,.odt,.rtf,.txt,.png,.jpg,.jpeg,application/pdf,image/*"
+                   onChange={(e) => setCv(e.target.files?.[0] || null)} />
+          </div>
+          <Turnstile onToken={onCfToken} />
+          <button type="button" className="btn-primary w-full" onClick={analyze}
+                  disabled={busy || !cv || (turnstileEnabled() && !cfToken)}>
+            {busy ? "…" : t("Analyze my CV")}
+          </button>
+          <p className="muted">{t("No account needed. We'll read your CV and show you what we found before anything is sent.")}</p>
+        </div>
+      )}
+      {!user && extracted && (
+        <form onSubmit={confirm} className="space-y-3">
+          <Alert kind="info">{t("Is this you? You can correct anything before sending your application.")}</Alert>
+          <div><label className="label" htmlFor="full_name">{t("Full name")}</label>
+            <input id="full_name" name="full_name" required minLength={2} className="input" autoComplete="name" defaultValue={extracted.full_name} /></div>
+          <div><label className="label" htmlFor="email">{t("E-mail")}</label>
+            <input id="email" name="email" type="email" required className="input" autoComplete="email" defaultValue={extracted.email} /></div>
+          <div><label className="label" htmlFor="phone">{t("Phone (optional)")}</label>
+            <input id="phone" name="phone" type="tel" className="input" autoComplete="tel" defaultValue={extracted.phone} /></div>
+          <p className="muted">{t("CV")}: {cv?.name} <button type="button" className="text-brand-700 underline" onClick={() => { setExtracted(null); }}>{t("Change")}</button></p>
+          <label className="flex items-start gap-2 text-sm text-slate-600">
+            <input type="checkbox" name="consent" required className="mt-1" />
+            <span>{t("I have read the privacy notice and agree that my application is processed for this job. An AI ranks applications; a human takes every decision.")}{" "}
+              <Link href="/legal/privacy" className="text-brand-700 underline" target="_blank">{t("Privacy and your rights")}</Link></span>
+          </label>
+          <button className="btn-primary w-full" disabled={busy}>{busy ? "…" : t("Send my application")}</button>
+        </form>
+      )}
     </div>
   );
 }

@@ -83,6 +83,100 @@ def seed_demo(args):
     print(f"done. Recruiter logins: recruteur1..10@demo.example.org / {args.password}")
 
 
+def seed_cv_accounts(args):
+    """Seed real, logged-in-able candidate accounts from a CV dataset: `<dir>/accounts.csv` (columns include
+    email, full_name, file) plus the matching PDF for each row, read from inside this container (copy the
+    dataset in first, e.g. `docker cp seed-data/.../cv-dataset pfa5-api-1:/tmp/cv-dataset`). Mirrors
+    candidate.upload_cv(): store_document() + parse_stored() + extract_profile(), all in-process, so it
+    bypasses the HTTP layer and its /auth/register rate limit entirely -- same pattern as seed_demo/bootstrap.
+    Idempotent: an e-mail that already has an account is skipped. All accounts share one fixed test password."""
+    import csv
+    import os
+
+    from . import services
+    from .ai.embeddings import embed
+    from .ai.extraction import extract_profile, profile_text
+    from .models import CandidateProfile, User
+    from .security import hash_password
+
+    csv_path = os.path.join(args.dir, "accounts.csv")
+    if not os.path.isfile(csv_path):
+        sys.exit(f"no accounts.csv at {csv_path}")
+    with open(csv_path, newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    created = skipped = failed = 0
+    with session_factory()() as db:
+        for row in rows:
+            email = row["email"].strip().lower()
+            if db.scalar(select(User.id).where(User.email == email)):
+                skipped += 1
+                print(f"skip (already exists): {email}")
+                continue
+            pdf_path = os.path.join(args.dir, row["file"])
+            if not os.path.isfile(pdf_path):
+                failed += 1
+                print(f"FAILED {email}: no such file {pdf_path}")
+                continue
+            try:
+                with open(pdf_path, "rb") as pf:
+                    data = pf.read()
+                user = User(email=email, password_hash=hash_password(args.password),
+                            full_name=row["full_name"].strip() or email, role="candidate", locale="en",
+                            email_verified_at=now())
+                db.add(user)
+                db.flush()
+                doc = services.store_document(db, data, row["file"], owner_user_id=user.id)
+                services.parse_stored(doc)
+                profile_data, degraded = extract_profile(doc.text)
+                profile_data["full_name"] = user.full_name
+                db.add(CandidateProfile(user_id=user.id, data=profile_data,
+                                        embedding=embed(profile_text(profile_data)), document_id=doc.id))
+                db.commit()
+                created += 1
+                print(f"created: {email} ({row.get('speciality', '')}/{row.get('level', '')})"
+                     f"{' [degraded extraction]' if degraded else ''}")
+            except Exception as exc:  # noqa: BLE001 -- keep seeding the rest of the dataset
+                db.rollback()
+                failed += 1
+                print(f"FAILED {email}: {exc!r}")
+    print(f"done. created={created} skipped={skipped} failed={failed} (password: see args.password / --password)")
+
+
+def reextract_cv_profiles(args):
+    """Re-run extract_profile() against the already-stored Document.text of existing CandidateProfile
+    rows, and save the refreshed profile + embedding. For fixing already-seeded accounts after an
+    extraction.py bug fix, without re-uploading/re-parsing the CV (the parsed text is already in the
+    `documents` table) and without touching the account itself. Pass --email-like to limit to a subset
+    (SQL LIKE pattern, e.g. '%@example.com')."""
+    from .ai.embeddings import embed
+    from .ai.extraction import extract_profile, profile_text
+    from .models import CandidateProfile, Document, User
+    updated = skipped = failed = 0
+    with session_factory()() as db:
+        q = (select(CandidateProfile, Document, User)
+             .join(Document, Document.id == CandidateProfile.document_id)
+             .join(User, User.id == CandidateProfile.user_id))
+        if args.email_like:
+            q = q.where(User.email.like(args.email_like))
+        for profile, doc, user in db.execute(q).all():
+            if not doc.text:
+                skipped += 1
+                print(f"skip (no parsed text): {user.email}")
+                continue
+            try:
+                data, degraded = extract_profile(doc.text)
+                data["full_name"] = user.full_name
+                profile.data, profile.embedding = data, embed(profile_text(data))
+                db.commit()
+                updated += 1
+                print(f"updated: {user.email} title={data.get('title')!r}{' [degraded]' if degraded else ''}")
+            except Exception as exc:  # noqa: BLE001 -- keep going through the rest of the batch
+                db.rollback()
+                failed += 1
+                print(f"FAILED {user.email}: {exc!r}")
+    print(f"done. updated={updated} skipped={skipped} failed={failed}")
+
+
 def synth(args):
     from .evaluation import generate
     data = generate(args.jobs, args.per_job, args.seed)
@@ -155,6 +249,13 @@ def main():
     s.add_argument("--password", default="demo-password-2026")
     s.add_argument("--candidates", type=int, default=6)
     s.set_defaults(fn=seed_demo)
+    s = sub.add_parser("seed-cv-accounts")
+    s.add_argument("--dir", default="/tmp/cv-dataset", help="Directory holding accounts.csv and the CV PDFs")
+    s.add_argument("--password", default="CvDataset-2026!", help="Shared test password for all seeded accounts")
+    s.set_defaults(fn=seed_cv_accounts)
+    s = sub.add_parser("reextract-cv-profiles")
+    s.add_argument("--email-like", default=None, help="SQL LIKE pattern to limit which accounts get re-extracted")
+    s.set_defaults(fn=reextract_cv_profiles)
     s = sub.add_parser("synth")
     s.add_argument("--out", default="synth.json")
     s.add_argument("--jobs", type=int, default=20)

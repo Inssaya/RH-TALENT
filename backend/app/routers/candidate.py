@@ -1,4 +1,6 @@
 """Candidate space: profile built from the CV, recommendations, one-click apply, tracking, rights."""
+from collections import Counter
+
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -167,6 +169,38 @@ def my_applications(user: User = Depends(candidate), db: Session = Depends(get_d
     apps = db.scalars(select(Application).join(Applicant).where(Applicant.user_id == user.id)
                       .order_by(Application.submitted_at.desc())).all()
     return [{"id": str(a.id), **tracking_view(a)} for a in apps]
+
+
+@router.get("/stats")
+def stats(user: User = Depends(candidate), db: Session = Depends(get_db), months: int = 6):
+    """Candidate-facing KPIs: totals, status breakdown (candidate's own vocabulary, see
+    services.candidate_status), and a zero-filled month-by-month trend for the last `months` months.
+    'accepted' is 'hired' only (candidate_status's 'retained' bucket) -- an offer is still in-progress,
+    not yet accepted, so it stays bucketed under 'interview' like everywhere else the candidate sees it."""
+    months = max(1, min(months, 24))
+    apps = db.scalars(select(Application).join(Applicant).where(Applicant.user_id == user.id)).all()
+    by_status = Counter(candidate_status(a) for a in apps)
+    current = now()
+    this_month = sum(1 for a in apps
+                     if a.submitted_at.year == current.year and a.submitted_at.month == current.month)
+    # Zero-fill the last `months` calendar months (oldest first) so the frontend trend has no gaps.
+    keys, y, m = [], current.year, current.month
+    for _ in range(months):
+        keys.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            m, y = 12, y - 1
+    keys.reverse()
+    counts = Counter(a.submitted_at.strftime("%Y-%m") for a in apps)
+    by_month = [{"month": k, "count": counts.get(k, 0)} for k in keys]
+    return {
+        "total": len(apps),
+        "this_month": this_month,
+        "accepted": by_status.get("retained", 0),
+        "rejected": by_status.get("not_retained", 0),
+        "by_status": dict(by_status),
+        "by_month": by_month,
+    }
 
 
 def _own(db: Session, user: User, app_id: str) -> Application:

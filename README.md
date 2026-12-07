@@ -45,10 +45,11 @@ docker compose exec api python -m app.cli seed-demo     # optional: 10 companies
 Open `http://localhost`. Administrator: `ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env`. Demo recruiters:
 `recruteur1@demo.example.org` … `recruteur10@…` with the `seed-demo` password (`demo-password-2026` by default).
 
-**First login:** administrators and organization admins (every company's first user, and the demo recruiters) are taken
-to a two-factor setup page and cannot use anything else until they enrol an authenticator app. Candidates must confirm
-their e-mail address (link sent at sign-up) before one-click apply, recruiter visibility or job alerts. Without SMTP the
-link is only written to the API log (`docker compose logs api`); a pilot operator can confirm an address by hand with
+**Two-factor authentication** is opt-in for everyone (2026-11-30 product decision, see `app/deps.py::totp_required`):
+no one, including administrators and organization admins, is forced to enrol, and nobody is locked out for skipping
+it. Anyone can turn it on voluntarily from the account settings / security page. Candidates must confirm their e-mail
+address (link sent at sign-up) before one-click apply, recruiter visibility or job alerts. Without SMTP the link is
+only written to the API log (`docker compose logs api`); a pilot operator can confirm an address by hand with
 `python -m app.cli verify-email <address>`, and clear a lost authenticator with `python -m app.cli reset-2fa <address>`.
 
 For production set `DOMAIN` to your domain (Caddy gets a Let's Encrypt certificate), `PUBLIC_URL=https://…`,

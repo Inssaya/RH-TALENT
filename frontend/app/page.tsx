@@ -1,44 +1,47 @@
 import Link from "next/link";
 import JobCard, { PublicJob } from "@/components/JobCard";
+import SearchBox from "@/components/SearchBox";
+import CategoryChips from "@/components/CategoryChips";
 import { serverApi } from "@/lib/api";
 import { getT } from "@/lib/locale";
 
 export default async function Home() {
   const { t } = await getT();
   const data = await serverApi<{ total: number; items: PublicJob[] }>("/public/jobs", 30);
+
   return (
     <div className="space-y-12">
-      <section className="rounded-2xl bg-gradient-to-br from-brand-700 to-brand-500 px-6 py-12 text-white sm:px-10">
-        <h1 className="max-w-2xl text-3xl font-bold tracking-tight sm:text-4xl">{t("Hire faster. Explain every decision.")}</h1>
-        <p className="mt-3 max-w-2xl text-brand-100">
-          {t("The AI reads, ranks and explains every application. A human always takes the decision.")}
+      <section className="rounded-2xl bg-slate-50 px-6 py-14 text-center sm:px-10 sm:py-20">
+        <h1 className="mx-auto max-w-2xl text-4xl font-extrabold tracking-tight text-ink sm:text-5xl">
+          {t("Our AI finds your best-fit jobs.")}
+        </h1>
+        <p className="mx-auto mt-3 max-w-xl text-base text-slate-500">
+          {t("Describe what you want, upload your CV, or filter — a human always makes the final call.")}
         </p>
-        <form action="/jobs" className="mt-6 flex max-w-2xl flex-col gap-2 sm:flex-row">
-          <label className="sr-only" htmlFor="q">{t("Job title, skill or company")}</label>
-          <input id="q" name="q" className="input text-ink" placeholder={t("Job title, skill or company")} />
-          <label className="sr-only" htmlFor="city">{t("City")}</label>
-          <input id="city" name="city" className="input text-ink sm:max-w-44" placeholder={t("City")} />
-          <button className="btn bg-white text-brand-700 hover:bg-brand-50">{t("Search")}</button>
-        </form>
+        <div className="mt-8 flex justify-center">
+          <SearchBox />
+        </div>
+        <div className="mt-6">
+          <CategoryChips />
+        </div>
       </section>
-
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="mt-6 grid gap-4 sm:grid-cols-3">
         {[
-          ["Publish in 5 minutes", "Describe the job by chat, voice, pasted text, file or form."],
-          ["A shortlist you control", "Choose top-N or a score threshold. Every candidate gets an explanation."],
-          ["Compliant by design", "No automatic rejection, audit log, GDPR rights, bias checks."],
+          ["Know why you're ranked", "Every application gets a plain-language explanation, not a black box."],
+          ["A human decides, always", "The AI never rejects you automatically. A recruiter makes every call."],
+          ["Track it, no ghosting", "Follow your application status anytime with your personal tracking link."],
         ].map(([title, body]) => (
-          <div key={title} className="card">
-            <h2 className="font-semibold">{t(title)}</h2>
+          <Link key={title} href="/how-ai-works" className="card transition hover:border-slate-300 hover:shadow-sm">
+            <h3 className="font-semibold">{t(title)}</h3>
             <p className="muted mt-1">{t(body)}</p>
-          </div>
+          </Link>
         ))}
       </section>
 
       <section>
         <div className="mb-4 flex items-end justify-between">
           <h2 className="h1">{t("Latest jobs")}</h2>
-          <Link href="/jobs" className="text-sm font-medium text-brand-700 hover:underline">{t("See all jobs")} →</Link>
+          <Link href="/jobs" className="text-sm font-medium text-slate-900 underline hover:no-underline">{t("See all jobs")} →</Link>
         </div>
         {data && data.items.length > 0 ? (
           <div className="grid gap-3 sm:grid-cols-2">{data.items.slice(0, 8).map((j) => <JobCard key={j.slug} job={j} t={t} />)}</div>

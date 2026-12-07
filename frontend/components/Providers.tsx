@@ -30,9 +30,11 @@ export default function Providers({ initialLocale, children }: { initialLocale: 
   useEffect(() => { refresh(); }, [refresh]);
 
   const setLocale = (l: Locale) => {
+    // French and Arabic are temporarily blocked (not removed) during the English-first pass.
+    if (l !== "en") return;
     document.cookie = `tm_locale=${l}; path=/; max-age=31536000; samesite=lax`;
     document.documentElement.lang = l;
-    document.documentElement.dir = l === "ar" ? "rtl" : "ltr";
+    document.documentElement.dir = "ltr"; // l is always "en" past the guard above while fr/ar are blocked
     setLoc(l);
   };
   const logout = async () => {

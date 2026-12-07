@@ -18,3 +18,16 @@ synth.json
 backend/app/data/esco_extra.json
 test-results/
 ca/*.crt
+
+# agent-team scratch: never commit test credentials/TOTP secrets the agents generate
+agents/**/*secret*
+agents/**/*.local.md
+
+# fetched test fixtures, not project source
+seed-data/
+
+# generated knowledge-graph output (graphify)
+graphify-out/
+
+# local Claude Code tooling state (permissions, runtime locks) -- not project config
+.claude/
