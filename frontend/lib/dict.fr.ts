@@ -18,6 +18,7 @@ export const fr: Record<string, string> = {
   "Required skills": "Compétences requises", "Nice to have": "Un plus", "Languages": "Langues",
   "Degree required": "Diplôme requis",
   "Permanent": "CDI", "Fixed-term": "CDD", "Internship": "Stage", "Apprenticeship": "Alternance", "Freelance": "Freelance",
+  "PFE internship": "Stage PFE", "First job": "Premier emploi",
   "On site": "Sur site", "Hybrid": "Hybride", "Remote": "Télétravail",
   "No requirement": "Aucune exigence", "High school": "Baccalauréat", "2-year degree": "Bac+2", "Bachelor's degree": "Licence (Bac+3)", "Master's degree": "Master (Bac+5)", "Doctorate": "Doctorat",
   "French": "Français", "English": "Anglais", "Arabic": "Arabe", "Spanish": "Espagnol", "German": "Allemand", "Italian": "Italien", "Portuguese": "Portugais", "Amazigh": "Amazigh", "Dutch": "Néerlandais", "Chinese": "Chinois",

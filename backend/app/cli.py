@@ -40,6 +40,12 @@ def seed_demo(args):
     rng = random.Random(42)
     names = ["Atlas Logistique", "Nova Data", "Médina Santé", "Sahara Industries", "Rif Finance", "Oasis Digital",
              "Cèdre Conseil", "Maghreb Auto", "Zellige Tech", "Horizon Retail"]
+    sectors = {
+        "Atlas Logistique": "logistics", "Nova Data": "tech", "Médina Santé": "healthcare",
+        "Sahara Industries": "manufacturing", "Rif Finance": "finance", "Oasis Digital": "tech",
+        "Cèdre Conseil": "consulting", "Maghreb Auto": "automotive", "Zellige Tech": "tech",
+        "Horizon Retail": "retail",
+    }
     occs = list(OCCUPATIONS)
     with session_factory()() as db:
         if db.scalar(select(Organization.id).where(Organization.slug == "atlas-logistique")):
@@ -50,7 +56,8 @@ def seed_demo(args):
             user = User(email=f"recruteur{i + 1}@demo.example.org", password_hash=hash_password(args.password),
                         full_name=f"Recruteur {name}", role="recruiter", email_verified_at=now())
             org = Organization(name=name, slug=services.slugify(name), verified=True, city=rng.choice(["Casablanca", "Rabat", "Tanger"]),
-                               country="Maroc", description=f"{name} (entreprise fictive de démonstration).")
+                               country="Maroc", description=f"{name} (entreprise fictive de démonstration).",
+                               sector=sectors.get(name, ""))
             db.add_all([user, org])
             db.flush()
             db.add(Membership(user_id=user.id, organization_id=org.id, role="org_admin"))
@@ -177,6 +184,27 @@ def reextract_cv_profiles(args):
     print(f"done. updated={updated} skipped={skipped} failed={failed}")
 
 
+def backfill_sectors(_):
+    """One-off backfill: set Organization.sector on existing rows for the 10 seed_demo companies
+    (confirmed empty on every seeded org -- seed_demo itself now sets it for any *new* seed, but this
+    fixes rows already in a dev DB from before that change, without wiping/reseeding anything else)."""
+    from .models import Organization
+    sectors = {
+        "Atlas Logistique": "logistics", "Nova Data": "tech", "Médina Santé": "healthcare",
+        "Sahara Industries": "manufacturing", "Rif Finance": "finance", "Oasis Digital": "tech",
+        "Cèdre Conseil": "consulting", "Maghreb Auto": "automotive", "Zellige Tech": "tech",
+        "Horizon Retail": "retail",
+    }
+    updated = 0
+    with session_factory()() as db:
+        for org in db.scalars(select(Organization).where(Organization.name.in_(sectors))).all():
+            if not org.sector:
+                org.sector = sectors[org.name]
+                updated += 1
+        db.commit()
+    print(f"done. updated={updated} organization(s)")
+
+
 def synth(args):
     from .evaluation import generate
     data = generate(args.jobs, args.per_job, args.seed)
@@ -253,6 +281,7 @@ def main():
     s.add_argument("--dir", default="/tmp/cv-dataset", help="Directory holding accounts.csv and the CV PDFs")
     s.add_argument("--password", default="CvDataset-2026!", help="Shared test password for all seeded accounts")
     s.set_defaults(fn=seed_cv_accounts)
+    sub.add_parser("backfill-sectors").set_defaults(fn=backfill_sectors)
     s = sub.add_parser("reextract-cv-profiles")
     s.add_argument("--email-like", default=None, help="SQL LIKE pattern to limit which accounts get re-extracted")
     s.set_defaults(fn=reextract_cv_profiles)

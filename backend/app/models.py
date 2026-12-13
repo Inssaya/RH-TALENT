@@ -109,7 +109,29 @@ class Job(Base):
     versions: Mapped[list["JobVersion"]] = relationship(
         back_populates="job", cascade="all, delete-orphan", order_by="JobVersion.number"
     )
-
+class ExternalJob(Base):
+    __tablename__ = "external_jobs"
+    id: Mapped[uuid.UUID] = pk()
+    slug: Mapped[str] = mapped_column(String(260), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    company_name: Mapped[str] = mapped_column(String(200), default="")
+    city: Mapped[str] = mapped_column(String(120), default="")
+    country: Mapped[str] = mapped_column(String(80), default="")
+    remote: Mapped[str] = mapped_column(String(20), default="onsite")
+    contract_type: Mapped[str] = mapped_column(String(40), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    skills: Mapped[list] = mapped_column(JSONB, default=list)
+    source_name: Mapped[str] = mapped_column(String(80), default="")
+    source_url: Mapped[str] = mapped_column(String(500), default="")
+    dedup_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    embedding = mapped_column(Vector(EMB_DIM), nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    __table_args__ = (
+        Index("ix_external_jobs_emb", "embedding", postgresql_using="hnsw",
+              postgresql_ops={"embedding": "vector_cosine_ops"}),
+    )
 
 class JobVersion(Base):
     """Immutable snapshot of the job template. Scores always reference a version."""

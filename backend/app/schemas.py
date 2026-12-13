@@ -28,7 +28,8 @@ class JobDraft(BaseModel):
     city: str = Field("", max_length=120)
     country: str = Field("", max_length=80)
     remote: Literal["onsite", "hybrid", "remote"] = "onsite"
-    contract_type: Literal["", "permanent", "fixed_term", "internship", "apprenticeship", "freelance"] = ""
+    contract_type: Literal["", "permanent", "fixed_term", "internship", "apprenticeship", "freelance",
+                           "internship_pfe", "first_job"] = ""
     min_years_experience: float = Field(0, ge=0, le=40)
     education_level: int = Field(0, ge=0, le=8)
     languages: list[LanguageReq] = []

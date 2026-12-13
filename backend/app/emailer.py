@@ -45,6 +45,11 @@ _T = {
         "en": ("News about your application: {job}", "Hello {name},\n\nYour application for \"{job}\" at {org} is moving forward: {status}.\nTracking: {link}\n\nTalentMatch"),
         "ar": ("جديد بخصوص طلبك: {job}", "مرحبا {name}،\n\nطلبك لوظيفة «{job}» لدى {org} يتقدم: {status}.\nالمتابعة: {link}\n\nTalentMatch"),
     },
+    "stale_nudge": {
+        "fr": ("Toujours en cours : votre candidature pour {job}", "Bonjour {name},\n\nCela fait une semaine que vous avez postulé pour « {job} » chez {org}. Votre candidature est {status}.\nSuivi : {link}\n\nTalentMatch"),
+        "en": ("Still in progress: your application for {job}", "Hello {name},\n\nIt's been a week since you applied for \"{job}\" at {org}. Your application is {status}.\nTracking: {link}\n\nTalentMatch"),
+        "ar": ("لا تزال قيد المعالجة: طلبك لوظيفة {job}", "مرحبا {name}،\n\nمر أسبوع منذ تقديمك لوظيفة «{job}» لدى {org}. طلبك {status}.\nالمتابعة: {link}\n\nTalentMatch"),
+    },
 }
 
 

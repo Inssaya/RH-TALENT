@@ -2,6 +2,43 @@
 
 Session log for work done on this repo by Claude Code across the team's machines.
 
+---
+
+## 2026-12-13 — ASUS (Yassine)
+
+Fixed the PII compliance gap found via comparing a friend's reference repo (TalentAI): `redact_pii()` only
+stripped email/phone/URL/name, not demographics (DOB, nationality, marital status, Moroccan CIN national ID)
+despite the README's compliance claim — fixed, 5 new tests, verified live with real redaction. Added a
+relevance threshold to AI search so nonsense queries return few/zero results instead of a fixed 20 fake
+matches — verified live.
+
+Applied the long-deferred Docker memory fix: `.wslconfig` now gives Docker ~6GB (up from ~3.9GB) plus 8GB
+swap as a safety net, on the machine's 7.7GB total RAM. Verified via `docker info` after restart.
+
+Dispatched a 6-item backlog cleanup (real Search-by-CV backend, PFE/Premier-emploi contract types, sector
+backfill for the 10 seeded orgs, optional CV-upload-at-registration, re-investigated the stale-header
+cosmetic bug, anti-hallucination prompt audit, stale-application follow-up nudge). The agent hit a real
+self-inflicted problem — started a second `docker compose build` while an earlier one was still running,
+silently corrupting the deployed image for 3 of the 6 items — but caught it itself via content-grepping the
+running container rather than trusting timestamps, documented it honestly, and left a clean `--no-cache`
+rebuild ready to deploy. Boss finished the deployment personally: verified items 2/4 by content-check (not
+agent claims), ran the sector backfill (10 orgs updated), ran the full suite (88/88 passed). Agent then got
+stuck in a resend loop on its own handback (6 identical reports) — stopped it cleanly once content was
+confirmed captured.
+
+Started the user's own hands-on feature: pulling related job offers from the web. Architecture decided (a
+separate `ExternalJob` table, not extending `Job` — a scraped posting has no real score, no recruiter, no
+draft lifecycle, and extending `Job` risked it silently entering recruiter/scoring code paths). Full
+step-by-step plan saved (`agents/reports/architect-plan-2026-12-13-external-jobs.md`), written as a lesson
+sequence since the user is building this himself, not delegating to an agent. Step 1 complete: got a Tavily
+API key, confirmed real job postings come back (Trabajo.org, Bayt.com, Indeed results for a Casablanca
+backend-developer query). Mid-step-2 (the `ExternalJob` model + Alembic migration) at session's last update.
+
+**Next steps:** continue the migration (step 2) with the user, then steps 3-6 (extraction function, frontend
+display, dedup, Celery beat scheduling). bge-m3 still pending — user's own hands-on item, not started.
+Older still-open items: "Search by CV"'s new endpoint should get a Tester pass; stale-application nudge task
+has never actually fired yet (code exists, unexercised).
+
 **Convention:** at the end of every session, append an entry below with: date, laptop name, owner, and a
 short summary of what was done.
 

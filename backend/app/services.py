@@ -24,6 +24,7 @@ from .models import (
     Applicant,
     Application,
     ApplicationEvent,
+    AuditEvent,
     CandidateProfile,
     ConsentRecord,
     DataSubjectRequest,
@@ -372,6 +373,39 @@ def send_pending_rejections(db: Session) -> int:
                               message=(app.rejection_message + "\n") if app.rejection_message else "",
                               link=tracking_link(app, token))
         app.pending_rejection_at = None
+        sent += 1
+    db.flush()
+    return sent
+
+
+_STALE_NUDGE_STATUS_LABELS = {
+    "in_review": {"fr": "toujours en cours d'examen", "en": "still under review", "ar": "لا تزال قيد المراجعة"},
+    "interview": {"fr": "en entretien", "en": "in interview", "ar": "في مرحلة المقابلة"},
+}
+
+
+def send_stale_application_nudges(db: Session) -> int:
+    """Candidate-facing follow-up: "it's been a week since you applied, here's your status" for any
+    application that has sat in a non-final state (not FINAL) for 7+ days. Sent at most once per
+    application -- dedup via a marker row in the existing audit log (action=
+    "application.stale_nudge_sent", resource="application:<id>") rather than a new DB column, since
+    this is a one-off reminder and not worth a migration."""
+    cutoff = now() - timedelta(days=7)
+    sent = 0
+    q = select(Application).where(Application.status.notin_(FINAL), Application.submitted_at <= cutoff)
+    for app in db.scalars(q).all():
+        marker = f"application:{app.id}"
+        if db.scalar(select(AuditEvent.seq).where(AuditEvent.action == "application.stale_nudge_sent",
+                                                   AuditEvent.resource == marker)):
+            continue
+        loc = app.applicant.locale
+        label = _STALE_NUDGE_STATUS_LABELS.get(candidate_status(app), _STALE_NUDGE_STATUS_LABELS["in_review"])
+        token = issue_magic_link(app)
+        emailer.send_template("stale_nudge", loc, app.applicant.email, name=app.applicant.full_name,
+                              job=app.job.title, org=app.job.organization.name,
+                              status=label.get(loc, label["fr"]), link=tracking_link(app, token))
+        audit.log(db, "application.stale_nudge_sent", actor_label="system", resource=marker,
+                  organization_id=app.job.organization_id)
         sent += 1
     db.flush()
     return sent

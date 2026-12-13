@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .. import audit, emailer
 from ..ai import parsing
 from ..ai.embeddings import embed
-from ..ai.extraction import extract_profile
+from ..ai.extraction import extract_profile, profile_text
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user_optional
@@ -187,6 +187,46 @@ async def extract_cv(slug: str, request: Request, turnstile: str | None = Form(N
     profile, _degraded = extract_profile(parsed.text, job.organization_id)
     return {"full_name": profile.get("full_name", ""), "email": profile.get("email", ""),
            "phone": profile.get("phone", "")}
+
+
+@router.post("/jobs/search-by-cv")
+async def search_by_cv(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Homepage 'Search by CV' mode: parse an uploaded CV in memory only (same three calls
+    candidate.upload_cv() makes: parsing.parse_document -> ai.extraction.extract_profile ->
+    ai.embeddings.embed) and rank published jobs against the resulting embedding, exactly like
+    mode=ai text search in search() above (same cosine_distance pattern, same sem_low-based
+    relevance cutoff). Nothing is persisted -- no Document row, no CandidateProfile -- same
+    reasoning as the guest-apply extract-cv endpoint above: this is a one-shot, account-less
+    lookup, not a profile."""
+    ip = client_ip(request)
+    if not hit(f"search-cv:{ip}", 10, 3600):
+        raise HTTPException(429, "Too many attempts, please retry later")
+    data = await file.read(get_settings().max_upload_mb * 1024 * 1024 + 1)
+    if len(data) > get_settings().max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, f"File larger than {get_settings().max_upload_mb} MB")
+    if not data:
+        raise HTTPException(422, "Empty file")
+    try:
+        parsing.sniff(data, file.filename or "cv")
+    except parsing.UnsupportedFile as exc:
+        raise HTTPException(415, f"Unsupported file: {exc}") from exc
+    if antivirus(data) == "infected":
+        raise HTTPException(422, "The file was rejected by the antivirus")
+    parsed = parsing.parse_document(data, file.filename or "cv")
+    if parsed.quality == 0 and not parsed.text:
+        raise HTTPException(422, "We could not read this document. Try a PDF or DOCX file.")
+    profile, _degraded = extract_profile(parsed.text)
+    cv_emb = embed(profile_text(profile))
+
+    AI_MATCH_LIMIT = 20
+    distance = JobVersion.embedding.cosine_distance(cv_emb)
+    ai_max_distance = 1 - get_settings().sem_low
+    stmt = (select(Job, Organization).join(Organization, Organization.id == Job.organization_id)
+            .join(JobVersion, (JobVersion.job_id == Job.id) & (JobVersion.number == Job.current_version))
+            .where(Job.status == "published", Organization.status == "active", distance <= ai_max_distance)
+            .order_by(distance).limit(AI_MATCH_LIMIT))
+    rows = db.execute(stmt).all()
+    return {"total": len(rows), "items": [public_job(j, o) for j, o in rows]}
 
 
 @router.post("/jobs/{slug}/apply")

@@ -13,7 +13,13 @@ from .textutil import detect_lang, fold
 PROMPT_VERSION = "job_chat_v1"
 REQUIRED_FIELDS = ["title", "description", "location", "contract_type", "skills_required"]
 _CONTRACTS = [
-    ("internship", ["stage", "internship", "stagiaire", "pfe", "تدريب"]),
+    # PFE ("projet de fin d'etudes") / graduation-project internships are their own contract type,
+    # checked before the generic "internship" bucket so "stage pfe" doesn't match the broader one first.
+    ("internship_pfe", ["pfe", "stage pfe", "stage de fin d'etudes", "projet de fin d'etudes",
+                        "graduation project", "graduation internship", "fin d'etudes"]),
+    ("first_job", ["premier emploi", "premiere experience", "first job", "entry level", "entry-level",
+                   "early career", "جديد التخرج", "أول وظيفة"]),
+    ("internship", ["stage", "internship", "stagiaire", "تدريب"]),
     ("apprenticeship", ["alternance", "apprentissage", "apprenticeship"]),
     ("freelance", ["freelance", "independant", "contractor", "consultant externe"]),
     ("fixed_term", ["cdd", "fixed-term", "fixed term", "contrat a duree determinee", "temporary", "interim"]),
@@ -254,11 +260,13 @@ _SYSTEM = """You help a recruiter build a structured job post. Reply with ONE JS
 {"patch": {...fields to set...}, "next_question": "...", "warnings": ["..."]}.
 Allowed patch keys: title, description, missions (array of strings), city, country,
 remote ("onsite"|"hybrid"|"remote"), contract_type ("permanent"|"fixed_term"|"internship"|
-"apprenticeship"|"freelance"), min_years_experience (number), education_level (ISCED 0-8),
+"apprenticeship"|"freelance"|"internship_pfe"|"first_job"), min_years_experience (number), education_level (ISCED 0-8),
 languages (array of {code, level}), skills_required, skills_nice (arrays of strings),
 requirements (array of {text}), salary_min, salary_max, currency.
-Only set what the recruiter actually said. Never touch locked fields. Ask one short question
-about the most important missing field, in the recruiter's language."""
+Only set what the recruiter actually said. Invent nothing: never fill in a city, salary, years of
+experience, skill or any other field the recruiter did not state, even a plausible-sounding guess —
+leave it out of the patch instead. Never touch locked fields. Ask one short question about the most
+important missing field, in the recruiter's language."""
 
 
 def _merge(draft: dict, patch: dict, locked: set[str]) -> dict:

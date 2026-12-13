@@ -12,19 +12,33 @@ export default function Register() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [cfToken, setCfToken] = useState("");
+  const [cvFile, setCvFile] = useState<File | null>(null);
   const onCfToken = useCallback((t: string) => setCfToken(t), []);
   useEffect(() => { if (new URLSearchParams(window.location.search).get("role") === "recruiter") setRole("recruiter"); }, []);
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setBusy(true); setError("");
-    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form = e.currentTarget;
+    const f = Object.fromEntries(new FormData(form)) as Record<string, string>;
     try {
       await api("/auth/register", { method: "POST", json: {
         email: f.email, password: f.password, full_name: f.full_name, role, locale,
         organization_name: role === "recruiter" ? f.organization_name : null, accept_terms: !!f.accept_terms,
         ...(cfToken ? { turnstile: cfToken } : {}) } });
       await refresh();
+      // Optional CV, candidate signup only: the account is already created and the register
+      // response set the session cookie (same as login), so this can reuse the now-authenticated
+      // session with the exact same call candidate/page.tsx's own CV upload makes. Best-effort —
+      // never block getting into the app over a CV upload hiccup; the candidate can always add it
+      // later from their profile.
+      if (role === "candidate" && cvFile) {
+        try {
+          const fd = new FormData();
+          fd.set("file", cvFile);
+          await api("/candidate/profile/cv", { method: "POST", body: fd });
+        } catch { /* best-effort: ignore, candidate can upload later from their profile */ }
+      }
       window.location.href = role === "recruiter" ? "/recruiter" : "/candidate";
     } catch (err) { setError(t(String((err as ApiError).detail))); } finally { setBusy(false); }
   };
@@ -44,6 +58,13 @@ export default function Register() {
         {role === "recruiter" && <div><label className="label" htmlFor="organization_name">{t("Company name")}</label><input id="organization_name" name="organization_name" required minLength={2} className="input" autoComplete="organization" /></div>}
         <div><label className="label" htmlFor="email">{t("E-mail")}</label><input id="email" name="email" type="email" required className="input" autoComplete="email" /></div>
         <div><label className="label" htmlFor="password">{t("Password (10 characters minimum)")}</label><input id="password" name="password" type="password" required minLength={10} className="input" autoComplete="new-password" /></div>
+        {role === "candidate" && (
+          <div><label className="label" htmlFor="cv">{t("CV (optional)")}</label>
+            <input id="cv" type="file" className="input" accept=".pdf,.docx,.odt,.rtf,.txt,.png,.jpg,.jpeg,application/pdf,image/*"
+                   onChange={(e) => setCvFile(e.target.files?.[0] || null)} />
+            <p className="mt-1 text-xs text-slate-500">{t("Add it now, or upload it later from your profile.")}</p>
+          </div>
+        )}
         <label className="flex items-start gap-2 text-sm text-slate-600">
           <input type="checkbox" name="accept_terms" required className="mt-1" />
           <span>{t("I accept the terms of use and the privacy notice.")} <Link href="/legal/privacy" className="text-brand-700 underline" target="_blank">{t("Privacy and your rights")}</Link></span>

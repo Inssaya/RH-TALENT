@@ -39,6 +39,13 @@ export default function SearchBox() {
   const [aiItems, setAiItems] = useState<PublicJob[]>([]);
   const [aiQuery, setAiQuery] = useState("");
 
+  // "Search by CV" mode shares the same inline response pattern, backed by
+  // POST /public/jobs/search-by-cv (stateless: the CV is parsed in memory, matched against jobs,
+  // nothing is stored).
+  const [cvStatus, setCvStatus] = useState<AiStatus>("idle");
+  const [cvItems, setCvItems] = useState<PublicJob[]>([]);
+  const [cvFileName, setCvFileName] = useState("");
+
   const MODES: { id: Mode; label: string; Icon: typeof IconSearch }[] = [
     { id: "ai", label: "AI search", Icon: IconSearch },
     { id: "cv", label: "Search by CV", Icon: IconUpload },
@@ -66,7 +73,17 @@ export default function SearchBox() {
       router.push(`/jobs?${qs}`);
     } else {
       if (!file) { setNote(t("Choose a CV file first.")); return; }
-      setNote(t("Search by CV is coming soon. Try AI search or Filters for now."));
+      setCvFileName(file.name);
+      setCvStatus("loading");
+      try {
+        const fd = new FormData();
+        fd.set("file", file);
+        const data = await api<{ total: number; items: PublicJob[] }>("/public/jobs/search-by-cv", { method: "POST", body: fd });
+        setCvItems(data.items || []);
+        setCvStatus("done");
+      } catch {
+        setCvStatus("error");
+      }
     }
   };
 
@@ -75,7 +92,7 @@ export default function SearchBox() {
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2 pt-2" role="tablist" aria-label={t("Search mode")}>
         {MODES.map(({ id, label, Icon }) => (
           <button key={id} type="button" role="tab" aria-selected={mode === id}
-                  onClick={() => { setMode(id); setNote(""); setAiStatus("idle"); }}
+                  onClick={() => { setMode(id); setNote(""); setAiStatus("idle"); setCvStatus("idle"); }}
                   className={`flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-sm font-medium transition ${
                     mode === id
                       ? "border-b-2 border-slate-900 text-slate-900"
@@ -136,6 +153,28 @@ export default function SearchBox() {
               {aiItems.length > 0 && (
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   {aiItems.map((j) => <JobCard key={j.slug} job={j} t={t} />)}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {mode === "cv" && cvStatus !== "idle" && (
+        <div className="border-t border-slate-100 p-3 sm:p-4">
+          {cvStatus === "loading" && <Spinner />}
+          {cvStatus === "error" && (
+            <Alert kind="error">{t("Something went wrong while reading your CV. Please try again.")}</Alert>
+          )}
+          {cvStatus === "done" && (
+            <>
+              <p className="text-sm text-slate-700" role="status">
+                {cvItems.length > 0
+                  ? t(`I found {count} job${cvItems.length === 1 ? "" : "s"} matching your CV ({name}).`, { count: cvItems.length, name: cvFileName })
+                  : t("I couldn't find a good match for your CV. Try AI search or Filters instead.")}
+              </p>
+              {cvItems.length > 0 && (
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {cvItems.map((j) => <JobCard key={j.slug} job={j} t={t} />)}
                 </div>
               )}
             </>

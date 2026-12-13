@@ -11,11 +11,14 @@ celery = Celery("talentmatch", broker=settings.redis_url, backend=settings.redis
 celery.conf.update(
     task_always_eager=settings.tasks_eager, task_acks_late=True, worker_prefetch_multiplier=1,
     task_default_queue="scoring", timezone="UTC", broker_connection_retry_on_startup=True,
-    task_routes={"app.tasks.alerts": {"queue": "low"}, "app.tasks.rescore": {"queue": "low"}},
+    task_routes={"app.tasks.alerts": {"queue": "low"}, "app.tasks.rescore": {"queue": "low"},
+                 "app.tasks.stale_application_nudges": {"queue": "low"}},
     beat_schedule={
         "pending-rejections": {"task": "app.tasks.pending_rejections", "schedule": 60.0},
         "retention-purge": {"task": "app.tasks.retention", "schedule": crontab(hour=3, minute=17)},
         "job-alerts": {"task": "app.tasks.alerts", "schedule": crontab(day_of_week=1, hour=7, minute=40)},
+        "stale-application-nudges": {"task": "app.tasks.stale_application_nudges",
+                                     "schedule": crontab(hour=8, minute=0)},
     },
 )
 
@@ -59,6 +62,12 @@ def retention():
 def alerts():
     from .matching import send_job_alerts
     return _run(send_job_alerts)
+
+
+@celery.task(name="app.tasks.stale_application_nudges")
+def stale_application_nudges():
+    from .services import send_stale_application_nudges
+    return _run(send_stale_application_nudges)
 
 
 def enqueue(task, *args) -> None:

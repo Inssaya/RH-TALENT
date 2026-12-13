@@ -332,3 +332,37 @@ Two small independent fixes, both now live:
   (the login username appears right after the scheme's `//`), silently producing a URL for a
   nonexistent `talentmatch_test` *user* instead of the `talentmatch_test` *database*, which fails with
   a confusingly-plausible "password authentication failed" error.
+
+## Task 11 — 2026-12-13: 6-item backlog round — hit a serious Docker build-concurrency bug, read this
+  **before ever running two `docker compose build`/`up --build` calls close together again.**
+  Full writeup: `agents/reports/dev-2026-12-13-backlog-cleanup.md`. Items built this round: real
+  Search-by-CV backend (`POST /public/jobs/search-by-cv`, verified live), PFE/premier-emploi contract
+  types (`internship_pfe`/`first_job`), `Organization.sector` backfill CLI command, optional CV upload
+  at candidate registration, an anti-hallucination sentence added to `jobs_ai.py`'s system prompt, and a
+  new `stale_application_nudges` Celery beat task + email template. Item 5 (stale header) was
+  root-caused as already substantially fixed by the Dec-7 nav-split, not re-patched.
+  **The real finding worth remembering**: starting a *second* `docker compose up -d --build <services>`
+  while an *earlier* one for the same services might still be running (even for a different/overlapping
+  subset) silently corrupts BuildKit's context snapshot. The resulting image gets a brand-new image ID
+  and a `CreatedAt` well after your latest edits, and still **does not contain those edits** — confirmed
+  by `grep`-ing actual file content inside the running container, not by `docker images --format
+  {{.CreatedSince}}` (a relative string that changes every minute just from time passing — worthless as
+  a "did it rebuild" signal) and not by image-ID-changed checks alone (the ID *can* change while still
+  reflecting the stale/corrupted sync). The only reliable fix: let one build fully finish before
+  starting another for the same services, and **always verify by grepping a distinctive string from
+  your latest edit inside the actual running container** (`docker compose exec api grep -c "<marker>"
+  /srv/app/<file>` — remember `MSYS_NO_PATHCONV=1` prefix in Git Bash or `/srv/...` mangles into a
+  Windows path) before trusting that a rebuild shipped what you think it shipped. `docker compose build
+  --no-cache <service>` run in true isolation (nothing else building concurrently) is the reliable
+  recovery path once you're in this state — confirmed it actually re-downloads/re-copies everything
+  fresh and (per the final monitor event right before handback) completed successfully this round.
+  Separately: after a burst of container recreates, `caddy` can silently stop forwarding port 80
+  (`curl`/PowerShell `Invoke-WebRequest` both get "empty reply from server" while `wget` from *inside*
+  the Docker network reaches `api`/`web` fine) — `docker compose restart caddy` fixed it instantly. Check
+  this before assuming the whole stack is down.
+  **State at handback**: the no-cache backend rebuild finished successfully but had not yet been
+  deployed (`docker compose up -d api worker beat`) or content-verified; `web` still needs its own
+  isolated rebuild for item 4 (confirmed missing from the currently-served page); `backfill-sectors`
+  CLI command and the stale-nudge task were never run; the full backend test suite was never run this
+  round. Next session: finish that deploy+verify sequence first, *one service at a time*, before
+  trusting anything else.
