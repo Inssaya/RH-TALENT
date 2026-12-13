@@ -69,8 +69,16 @@ def search(q: str = "", city: str = "", remote: str = "", contract: str = "", pa
     # reordered"), so `total` reflects what's actually returned rather than every published job.
     if mode == "ai" and q.strip():
         AI_MATCH_LIMIT = 20
+        # Relevance cutoff: reuse the same cosine-similarity calibration ai/scoring.py's "semantic"
+        # subscore and matching.recommend_jobs already rely on. sem_low is the cosine-similarity
+        # floor below which that subscore is clamped to 0 (i.e. "not a real match"); pgvector's
+        # cosine_distance is 1 - cosine_similarity, so the equivalent distance ceiling is 1 - sem_low.
+        # Without this, a nonsense query still returned AI_MATCH_LIMIT "matches" ranked by distance
+        # alone, with no way to signal "nothing good found".
         query_emb = embed(q.strip()[:4000])
-        rows = db.execute(stmt.order_by(JobVersion.embedding.cosine_distance(query_emb))
+        distance = JobVersion.embedding.cosine_distance(query_emb)
+        ai_max_distance = 1 - get_settings().sem_low
+        rows = db.execute(stmt.where(distance <= ai_max_distance).order_by(distance)
                           .limit(AI_MATCH_LIMIT)).all()
         return {"total": len(rows), "page": 1, "items": [public_job(j, o) for j, o in rows]}
 

@@ -277,3 +277,58 @@ distance-threshold decided and added to `backend/app/routers/public.py::search()
 matching endpoint exists (confirmed again, same finding as Task 7); `extract-cv` is a single-job guest-apply
 helper, not a search. The new `aiStatus`/response-line/`JobCard`-grid pattern in `SearchBox.tsx` is written
 generically enough to reuse for "cv" mode once that backend endpoint exists.
+
+## Task 10 — 2026-12-13: PII redaction gap + AI search relevance threshold (done, verified; full
+writeup in `agents/reports/dev-2026-12-13-pii-and-threshold.md`)
+Two small independent fixes, both now live:
+
+1. **`backend/app/ai/guard.py::redact_pii()` was missing demographics entirely** (README claimed they
+   were stripped; they weren't) — added `_DOB`/`_NATIONALITY`/`_MARITAL`/`_ID_NUMBER` regexes (FR/EN/AR),
+   applied *before* `_PHONE` in `redact_pii()` so dates/ID-like digit runs don't get swallowed by the
+   broader phone pattern and mislabelled. Moroccan CIN gets its own pattern
+   (`[A-Za-z]{1,2}\d{5,6}`), plus generic label-based fallback. Deliberately excludes "X ans
+   d'expérience" from the bare-age-redaction via negative lookahead (very common FR CV phrase for
+   "years of experience", not a DOB) — worth remembering if a future false-negative report turns out
+   to be this exclusion working as intended rather than a bug.
+   **Real gotcha hit:** an inline `(?i)` not at position 0 of the whole pattern is a hard `re.error` on
+   Python 3.11+ (not just a warning) — when concatenating alternation branches as adjacent raw-string
+   literals, only put `(?i)` on the very first one, or use scoped `(?i:...)` on the others.
+   Verified live post-rebuild with `docker compose exec api python -c "from app.ai.guard import
+   redact_pii; ..."` (calling the exact function both LLM call sites use) on a CV with DOB/nationality/
+   marital-status/CIN — none of the raw values survived.
+
+2. **`GET /public/jobs?mode=ai` had no relevance cutoff** — always returned exactly
+   `AI_MATCH_LIMIT=20` "matches" even for gibberish queries (this is the exact gap Task 9 flagged and
+   left for a Boss decision). Fixed by reusing `config.py`'s existing `sem_low=0.05` (the
+   cosine-*similarity* floor already used in `ai/scoring.py`'s semantic subscore to mean "not a real
+   match"): pgvector's `cosine_distance` is `1 - similarity`, so filter with
+   `.where(distance <= 1 - sem_low)` in the same query, before `.order_by(distance).limit(20)`. No new
+   config constant needed — this is the first place in the codebase that reads `sem_low` as a
+   *distance* ceiling rather than feeding it into the `(cos - sem_low) / (sem_high - sem_low)`
+   normalization, so if a future change ever renames/retunes `sem_low` for the scoring formula, check
+   this call site too.
+   Verified live: relevant query → 20 good results; nonsense query (`"zzrqx wobble fluffy unicorn
+   sandwich"`) → 0; a few moderately-relevant queries returned small non-zero/non-20 counts (2, 6, 0,
+   0) confirming it's a real threshold, not a binary switch. This makes `SearchBox.tsx`'s "I couldn't
+   find anything for '...'" message reachable for the first time.
+
+**Rebuild/test infra notes for next time, since this tripped up a few things again:**
+- The foreground `docker compose up -d --build api worker beat` call again exceeded the tool's ~180s
+  cap and moved to background; confirmed completion via `docker images --format {{.CreatedSince}}`
+  changing (not the build-log file, which stayed empty the whole time — buffered, not stalled; cross-
+  checked it was genuinely still building via `tasklist | grep docker` showing live
+  `docker-buildx.exe`/`com.docker.build.exe` processes before concluding that). **Rebuilding the image
+  does not recreate the running containers** — still need a plain `docker compose up -d api worker
+  beat` afterward (containers kept showing the *old* image's "Created 6 days ago" timestamp until that
+  second command ran).
+- `pip install -e '.[dev]'` inside the running container fails for the non-root `app` user:
+  `Cannot update time stamp of directory 'talentmatch_backend.egg-info'` (`/srv` isn't chowned to
+  `app`, only `/data` and `/srv/app/data` are, per the Dockerfile). The package is already installed
+  from the image build, so just `pip install 'pytest>=8'` (bare, no `-e`) — installs to
+  `~/.local`, works fine, no permission error.
+- Building `TEST_DATABASE_URL` by substituting the container's own `$DATABASE_URL`: anchor the sed
+  replacement to the end of the string (`s#/talentmatch$#/talentmatch_test#`), not a bare
+  `s#/talentmatch#/talentmatch_test#` — the latter also matches inside `//talentmatch:<password>@...`
+  (the login username appears right after the scheme's `//`), silently producing a URL for a
+  nonexistent `talentmatch_test` *user* instead of the `talentmatch_test` *database*, which fails with
+  a confusingly-plausible "password authentication failed" error.

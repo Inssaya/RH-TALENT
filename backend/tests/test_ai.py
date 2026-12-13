@@ -116,6 +116,51 @@ def test_pii_is_redacted_before_any_provider_call():
     assert "lina.benali@example.com" not in out and "Lina" not in out and "+212" not in out
 
 
+def test_demographics_are_redacted_french():
+    cv = (CV_LINA + "\nNée le 12/05/1990 à Casablanca\n"
+                     "Nationalité : marocaine\n"
+                     "État civil : célibataire\n"
+                     "CIN : AB123456\n")
+    out = redact_pii(cv, "Lina Benali")
+    for leaked in ("12/05/1990", "marocaine", "célibataire", "AB123456"):
+        assert leaked not in out, f"{leaked!r} leaked into redacted text"
+    assert "[DOB]" in out and "[NATIONALITY]" in out and "[MARITAL_STATUS]" in out and "[ID_NUMBER]" in out
+
+
+def test_demographics_are_redacted_english():
+    cv = (CV_LINA + "\nDate of birth: 1990-05-12\n"
+                     "Nationality: Moroccan\n"
+                     "Marital status: single\n"
+                     "National ID: AB123456\n")
+    out = redact_pii(cv, "Lina Benali")
+    for leaked in ("1990-05-12", "Moroccan", "National ID: AB123456"):
+        assert leaked not in out, f"{leaked!r} leaked into redacted text"
+    assert "[DOB]" in out and "[NATIONALITY]" in out and "[MARITAL_STATUS]" in out and "[ID_NUMBER]" in out
+
+
+def test_demographics_are_redacted_arabic():
+    cv = (CV_LINA + "\nتاريخ الميلاد: 1990/05/12\n"
+                     "الجنسية: مغربية\n"
+                     "الحالة الاجتماعية: عزباء\n")
+    out = redact_pii(cv, "Lina Benali")
+    for leaked in ("1990/05/12", "مغربية", "عزباء"):
+        assert leaked not in out, f"{leaked!r} leaked into redacted text"
+    assert "[DOB]" in out and "[NATIONALITY]" in out and "[MARITAL_STATUS]" in out
+
+
+def test_bare_cin_pattern_is_redacted_without_a_label():
+    out = redact_pii("Document joint : AB123456 et A99999 pour verification.", "Lina Benali")
+    assert "AB123456" not in out and "A99999" not in out and out.count("[ID_NUMBER]") == 2
+
+
+def test_years_of_experience_is_not_mistaken_for_an_age():
+    """'3 ans d'experience' (years of experience) is extremely common on FR CVs and must survive
+    redaction unscathed -- only an age/DOB mention like '32 ans' (alone) should be masked."""
+    out = redact_pii("3 ans d'expérience en Python. Candidat de 32 ans, célibataire.", "Lina Benali")
+    assert "3 ans d'expérience" in out
+    assert "[DOB]" in out and "32 ans" not in out
+
+
 def test_multilingual_skill_normalisation_and_hierarchy():
     tax = taxonomy()
     assert tax.normalise("apprentissage automatique") == tax.normalise("ML engineer") == tax.normalise("تعلم الآلة") == "machine_learning"
