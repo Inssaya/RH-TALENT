@@ -7,6 +7,7 @@ directly here. See backend/app/ai/llm.py for the LLM client this will reuse in t
 next function, and ai/extraction.py for the extraction pattern this mirrors.
 """
 import hashlib
+import re
 import urllib.parse
 
 import httpx  # Same HTTP library already used everywhere else in this backend (ai/llm.py,
@@ -23,6 +24,59 @@ from ..config import get_settings  # Reads values from your .env file (TAVILY_AP
 from ..models import ExternalJob, now
 from ..services import unique_slug
 from .embeddings import embed
+from .textutil import bounded, fold
+
+# Query parameters that identify a visit/campaign, not a posting. Two links differing only in these
+# are the same job, so they must hash to the same dedup key.
+_TRACKING_PARAMS = {"gclid", "fbclid", "msclkid", "dclid", "yclid", "mc_cid", "mc_eid", "igshid",
+                    "ref_src", "trk", "trkid"}  # not "ref"/"source"/"from": some sites use them for real ids
+_TRACKING_PREFIXES = ("utm_", "pk_", "mtm_", "hsa_", "vero_", "_hs")
+
+
+def clean_url(url: str) -> str:
+    """Drop the fragment and tracking query params (utm_*, gclid, fbclid, ...), keep everything else
+    (including case and the order of the remaining params) so the link still works for the user."""
+    url = (url or "").strip()
+    try:
+        parts = urllib.parse.urlsplit(url)
+        kept = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+                if k.lower() not in _TRACKING_PARAMS and not k.lower().startswith(_TRACKING_PREFIXES)]
+        return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path,
+                                        urllib.parse.urlencode(kept), ""))
+    except ValueError:
+        return url
+
+
+def url_dedup_key(url: str) -> str:
+    """sha256 of the cleaned, lowercased URL. For URLs with no tracking params/fragment this equals
+    the old key (sha256 of url.strip().lower()), so already-saved rows still dedup."""
+    return hashlib.sha256(clean_url(url).lower().encode()).hexdigest()
+
+
+# Contract vocabulary must match schemas.JobIn.contract_type. Checked in order: first hit wins, so the
+# specific buckets (PFE, first job) come before the generic ones ("stage" before anything containing it).
+_CONTRACT_RULES: list[tuple[str, re.Pattern]] = [
+    ("internship_pfe", bounded(r"pfe|stage pfe|stage de fin d'etudes|projet de fin d'etudes|graduation project")),
+    ("first_job", bounded(r"premier emploi|premiere experience|first job|entry[- ]level|early career")),
+    ("apprenticeship", bounded(r"alternance|apprentissage|apprenticeship|apprenti|apprentice")),
+    ("internship", bounded(r"stage|stages|stagiaire|internship|intern|trainee")),
+    ("freelance", bounded(r"freelance|freelancer|independant|contractor|auto[- ]entrepreneur|consultant externe")),
+    ("fixed_term", bounded(r"cdd|fixed[- ]term|contrat a duree determinee|duree determinee|temporary|interim")),
+    ("permanent", bounded(r"cdi|permanent|contrat a duree indeterminee|duree indeterminee|full[- ]time|temps plein")),
+]
+
+
+def normalize_contract_type(raw: str | None) -> str:
+    """Map free text ("CDI", "Temps plein", "Stage PFE", "Full-time", ...) to the schema vocabulary
+    (permanent, fixed_term, internship, internship_pfe, apprenticeship, freelance, first_job).
+    Unknown or empty -> "" (never guess). Part-time / "temps partiel" is deliberately unmapped."""
+    text = fold(raw or "").replace("’", "'").strip()
+    if not text or "temps partiel" in text or "part-time" in text or "part time" in text:
+        return ""
+    for code, rx in _CONTRACT_RULES:
+        if rx.search(text):
+            return code
+    return ""
 
 
 def search_postings(query: str, max_results: int = 5, exclude_domains: list[str] | None = None) -> list[dict]:
@@ -132,7 +186,8 @@ def save_external_job(db: Session, extracted: dict | None) -> ExternalJob | None
         # the posting even is.
         return None
 
-    dedup_key = hashlib.sha256(url.strip().lower().encode()).hexdigest()
+    url = clean_url(url)
+    dedup_key = url_dedup_key(url)
     existing = db.scalar(select(ExternalJob).where(ExternalJob.dedup_key == dedup_key))
     if existing:
         # Same posting seen again: just re-affirm it's still live, never insert a duplicate.
@@ -162,7 +217,7 @@ def save_external_job(db: Session, extracted: dict | None) -> ExternalJob | None
         city=(extracted.get("city") or "").strip(),
         country=(extracted.get("country") or "").strip(),
         remote=remote if remote in ("onsite", "hybrid", "remote") else "onsite",
-        contract_type=(extracted.get("contract_type") or "").strip(),
+        contract_type=normalize_contract_type(extracted.get("contract_type")),
         description=description,
         skills=skills,
         source_name=source_name,
