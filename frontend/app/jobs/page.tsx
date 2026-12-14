@@ -43,6 +43,7 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<Rec
         </form>
       ) : (
         <form className="card grid gap-3 sm:grid-cols-[2fr_1fr_1fr_1fr_auto]" role="search">
+          {sp.sector ? <input type="hidden" name="sector" value={sp.sector} /> : null}
           <div><label className="label" htmlFor="q">{t("Keywords")}</label><input id="q" name="q" defaultValue={sp.q} className="input" /></div>
           <div><label className="label" htmlFor="city">{t("City")}</label><input id="city" name="city" defaultValue={sp.city} className="input" /></div>
           <div>

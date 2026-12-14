@@ -1,9 +1,52 @@
 # Tester memory (durable notes, not a transcript)
 
-Last run: 2026-11-30 round 2, re-verification after fixes (job-detail 500 fixed, English lock works, 2FA
-opt-in, 100 CV-dataset candidates). Full report: `agents/reports/tester-2026-11-30-round2.md`. Round 1 report:
-`agents/reports/tester-2026-11-29.md`. TOTP secrets: `agents/tester/totp-secrets.local.md` (gitignored,
-matches `agents/**/*.local.md` — never duplicate these into the main report).
+Last run: 2026-12-13 round 4, QA pass on same-day backlog-cleanup (Search-by-CV, PFE/premier-emploi
+contract types, sector backfill, CV-at-registration, AI-search relevance threshold, PII redaction).
+Full report: `agents/reports/tester-2026-12-13-round4.md`. Round 3 doesn't appear to exist as a separate
+tester report (round 2 was 2026-11-30; this session jumped straight to "round 4" per the Boss's own
+framing — didn't chase down why, just followed the numbering given). Round 2 report:
+`agents/reports/tester-2026-11-30-round2.md`. Round 1 report: `agents/reports/tester-2026-11-29.md`. TOTP
+secrets: `agents/tester/totp-secrets.local.md` (gitignored, matches `agents/**/*.local.md` — never
+duplicate these into the main report).
+
+## Round 4 summary — what's fixed, what's new, what's still open
+
+- Verified the dev's "infra gotcha" (concurrent `docker compose build` corrupting images, see
+  `agents/reports/dev-2026-12-13-backlog-cleanup.md`) was actually resolved before trusting anything:
+  grepped new code markers (`internship_pfe`, `backfill_sectors`, `stale_application_nudges`,
+  `search-by-cv`, `_DOB`) inside the live containers, not just image timestamps. All present. Worth doing
+  this check reflexively any time a dev report ends mid-rebuild.
+- Search-by-CV, PFE/premier-emploi contract filter, CV-at-registration (both with and without a file),
+  guest-apply full flow, nav split, admin Jobs/Organizations tabs: all confirmed working end-to-end via
+  real browser interaction (not just curl).
+- **New finding**: the AI-search relevance threshold shipped today (`sem_low`-based cosine cutoff) handles
+  obvious multi-word nonsense fine but lets short garbled single tokens through as if real
+  (`"asdkjhasdkjh"` → 20 results, `"xkqzwplmv"` → 8 results) — the embedding model places short/unfamiliar
+  strings too close to the job-posting centroid.
+- **New finding, higher priority**: that same threshold broke the homepage's own "Tech" category chip —
+  `"tech jobs"` (the literal query the chip sends) → **0 results**, despite ~15+ genuinely tech jobs seeded.
+  "Finance"/"HR" chips return results polluted with clearly-wrong matches (a warehouse job for "finance
+  jobs"). "Marketing" chip still works well — so it's inconsistent, not uniformly broken. Chips still route
+  through `mode=ai&q=...` text search unchanged (`CategoryChips.tsx`), a stopgap from before `sector` was
+  populated — now that `Organization.sector` is real data, routing chips through a structural filter instead
+  of AI-search semantic match would sidestep this whole class of problem.
+- **New finding**: guest-apply's `/public/jobs/{slug}/extract-cv` returns empty `full_name`/`email`/`phone`
+  for the 100-person CV-dataset's two-column template (confirmed via curl on 2 different dataset files),
+  while a single-column fixture (`cv-lina.pdf`) extracts correctly. Almost certainly the same root cause as
+  the long-known `C O N T A C T` title-extraction bug (round 2) — degraded parser doesn't handle that
+  template's layout — but newly visible in today's new guest-apply confirmation step (blank fields instead
+  of pre-filled). Apply still completes fine once the guest types their own info by hand; not a hard
+  blocker, just a defeated UX nicety for most of the realistic test CVs.
+  - **Gotcha**: `extract-cv` is rate-limited 5/hour/IP server-side — hit "Too many attempts" after ~4 calls
+    in testing. Budget curl probes against this specific endpoint carefully next time.
+- Sector backfill DB write confirmed real (not just code-complete): `select name, sector from organizations`
+  shows all 10 seeded orgs populated correctly.
+- Stale-application nudge email (dev's item 6b) not exercised this round — would need a manufactured 7+ day
+  -old application and a manual Celery task trigger; still just "code shipped" as of this report.
+- Mobile-viewport testing: tried again with `resize_window` (more RAM available this round per the Boss's
+  note) — still doesn't work, `window.innerWidth` stays at the real desktop width regardless of resize
+  target. Confirmed via `javascript_tool`, not just visually. This is a tool-level limitation, not a
+  resource one — don't bother re-trying "more RAM might help" framing next time, it's not a RAM issue.
 
 ## Round 2 summary — what's fixed, what's not, what's new
 

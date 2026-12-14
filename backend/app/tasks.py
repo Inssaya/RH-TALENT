@@ -12,15 +12,40 @@ celery.conf.update(
     task_always_eager=settings.tasks_eager, task_acks_late=True, worker_prefetch_multiplier=1,
     task_default_queue="scoring", timezone="UTC", broker_connection_retry_on_startup=True,
     task_routes={"app.tasks.alerts": {"queue": "low"}, "app.tasks.rescore": {"queue": "low"},
-                 "app.tasks.stale_application_nudges": {"queue": "low"}},
+                 "app.tasks.stale_application_nudges": {"queue": "low"},
+                 "app.tasks.pull_external_jobs": {"queue": "low"}},
     beat_schedule={
         "pending-rejections": {"task": "app.tasks.pending_rejections", "schedule": 60.0},
         "retention-purge": {"task": "app.tasks.retention", "schedule": crontab(hour=3, minute=17)},
         "job-alerts": {"task": "app.tasks.alerts", "schedule": crontab(day_of_week=1, hour=7, minute=40)},
         "stale-application-nudges": {"task": "app.tasks.stale_application_nudges",
                                      "schedule": crontab(hour=8, minute=0)},
+        "pull-external-jobs": {"task": "app.tasks.pull_external_jobs", "schedule": crontab(hour=4, minute=0)},
     },
 )
+
+# Small fixed list of search queries covering this platform's actual domain (Morocco-based
+# tech/business roles, same occupations/cities evaluation.OCCUPATIONS and seed_demo already use)
+# -- not a dynamic per-category system yet, see the architect's plan, step 6.
+EXTERNAL_JOB_QUERIES = [
+    "data scientist job Casablanca",
+    "data engineer job Morocco",
+    "back-end developer job Casablanca",
+    "front-end developer job Rabat",
+    "accountant job Casablanca",
+    "financial analyst job Morocco",
+    "maintenance technician job Tanger",
+    "quality technician job Morocco",
+    "logistics coordinator job Morocco",
+    "B2B sales representative job Rabat",
+    "digital marketing specialist job Casablanca",
+    "recruitment officer job Morocco",
+    "nurse job Casablanca",
+]
+
+# Phase 2 scrapes these directly (or will) -- excluded here so the two pipelines cover
+# different ground instead of both finding and saving the same postings.
+SCRAPE_TARGET_DOMAINS = ["rekrute.com", "emploi.ma", "anapec.org", "marocannonces.com", "mjobs.ma"]
 
 
 def _run(fn, *args):
@@ -68,6 +93,30 @@ def alerts():
 def stale_application_nudges():
     from .services import send_stale_application_nudges
     return _run(send_stale_application_nudges)
+
+
+def _pull_external_jobs(db) -> dict:
+    """Same search -> extract -> save pipeline as `tm pull-external-jobs`, run here over the
+    whole EXTERNAL_JOB_QUERIES batch. Each query gets its own try/except so one bad query
+    (a provider hiccup, an unexpected LLM failure) never aborts the rest of the batch."""
+    from .ai.external_jobs import extract_job, save_external_job, search_postings
+    saved = failed = 0
+    for query in EXTERNAL_JOB_QUERIES:
+        try:
+            for snippet in search_postings(query, max_results=5, exclude_domains=SCRAPE_TARGET_DOMAINS):
+                extracted = extract_job(snippet)
+                if extracted is None:
+                    continue
+                if save_external_job(db, extracted) is not None:
+                    saved += 1
+        except Exception:  # noqa: BLE001 -- keep going through the rest of the query list
+            failed += 1
+    return {"queries": len(EXTERNAL_JOB_QUERIES), "saved_or_refreshed": saved, "failed_queries": failed}
+
+
+@celery.task(name="app.tasks.pull_external_jobs")
+def pull_external_jobs():
+    return _run(_pull_external_jobs)
 
 
 def enqueue(task, *args) -> None:

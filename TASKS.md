@@ -34,10 +34,22 @@ sequence since the user is building this himself, not delegating to an agent. St
 API key, confirmed real job postings come back (Trabajo.org, Bayt.com, Indeed results for a Casablanca
 backend-developer query). Mid-step-2 (the `ExternalJob` model + Alembic migration) at session's last update.
 
+**Tester round 4** (`agents/reports/tester-2026-12-13-round4.md`): confirmed everything from today's two
+dev rounds works end-to-end in a real browser (AI search, Search by CV, PFE filters, CV-at-registration,
+nav split, guest-apply, admin tabs) — no regressions, no console errors. Found one real, user-visible
+regression from today's own relevance-threshold fix: the homepage's "Tech" category chip returns **zero**
+results despite 15+ seeded tech jobs, because a generic one-word query doesn't carry enough signal in the
+hash-based embeddings even though a human would obviously call those jobs "tech." Root cause traced to
+`CategoryChips.tsx` using AI-search as a workaround for the (at-the-time) empty `sector` field — now that
+`sector` is backfilled, dispatched the proper fix: real sector-based filtering instead. Also found guest-apply's
+CV-extraction returns empty name/email/phone for the two-column seed-dataset template — confirmed this is
+**not** the old split-sections bug resurfacing (it already calls the fixed `extract_profile()`), so dispatched
+as an investigate-first task rather than assuming. Minor: short garbled tokens pass the relevance threshold
+while long nonsense correctly doesn't — lower priority, only fix if a safe approach is found.
+
 **Next steps:** continue the migration (step 2) with the user, then steps 3-6 (extraction function, frontend
 display, dedup, Celery beat scheduling). bge-m3 still pending — user's own hands-on item, not started.
-Older still-open items: "Search by CV"'s new endpoint should get a Tester pass; stale-application nudge task
-has never actually fired yet (code exists, unexercised).
+Round-4 fixes (category-chip sector filtering, CV-extraction investigation) in progress at last update.
 
 **Convention:** at the end of every session, append an entry below with: date, laptop name, owner, and a
 short summary of what was done.

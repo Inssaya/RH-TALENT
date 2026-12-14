@@ -12,7 +12,7 @@ from ..ai.extraction import extract_profile, profile_text
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user_optional
-from ..models import Applicant, Application, Job, JobVersion, Organization, User, now
+from ..models import Applicant, Application, ExternalJob, Job, JobVersion, Organization, User, now
 from ..ratelimit import client_ip, hit, limiter
 from ..services import (
     FINAL,
@@ -45,8 +45,20 @@ def public_job(job: Job, org: Organization, draft: dict | None = None) -> dict:
     return out
 
 
+def public_external_job(ext: ExternalJob) -> dict:
+    """Same JSON shape public_job() returns, so JobCard needs only one extra branch --
+    plus external_url/source_name, which is how that branch tells an externally-sourced
+    posting apart from one of this platform's own jobs (see JobCard.tsx)."""
+    at = ext.posted_at or ext.fetched_at
+    return {"title": ext.title, "city": ext.city, "country": ext.country, "remote": ext.remote,
+            "contract_type": ext.contract_type, "published_at": at.isoformat() if at else None,
+            "organization": {"name": ext.company_name, "slug": "", "verified": False, "sector": "",
+                             "city": ext.city, "website": "", "description": ""},
+            "external_url": ext.source_url, "source_name": ext.source_name}
+
+
 @router.get("/jobs")
-def search(q: str = "", city: str = "", remote: str = "", contract: str = "", page: int = 1,
+def search(q: str = "", city: str = "", remote: str = "", contract: str = "", sector: str = "", page: int = 1,
            mode: str = "", db: Session = Depends(get_db)):
     page = max(1, min(page, 500))
     stmt = (select(Job, Organization).join(Organization, Organization.id == Job.organization_id)
@@ -58,6 +70,13 @@ def search(q: str = "", city: str = "", remote: str = "", contract: str = "", pa
         stmt = stmt.where(Job.remote == remote)
     if contract:
         stmt = stmt.where(Job.contract_type == contract)
+    if sector.strip():
+        # Structured category filter (homepage category chips): Organization.sector is free text
+        # (recruiters can type anything on the org settings page -- see recruiter/org/page.tsx), and the
+        # seed data uses short single-word lowercase values ("tech", "finance", ...), so an ILIKE
+        # substring match is both exact for the seed data and tolerant of "Technology"-style variants,
+        # without the AI-search relevance threshold's false negatives/positives on short category words.
+        stmt = stmt.where(Organization.sector.ilike(f"%{sector.strip()[:60]}%"))
 
     # "AI search": semantic match on free-text query, reusing the exact pgvector pattern proven in
     # matching.recommend_jobs (JobVersion.embedding.cosine_distance). Works with any configured
@@ -89,7 +108,25 @@ def search(q: str = "", city: str = "", remote: str = "", contract: str = "", pa
                               func.cast(JobVersion.draft["skills_required"], Text).ilike(like)))
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.execute(stmt.order_by(Job.published_at.desc()).offset((page - 1) * 20).limit(20)).all()
-    return {"total": total, "page": page, "items": [public_job(j, o) for j, o in rows]}
+    items = [public_job(j, o) for j, o in rows]
+
+    if q.strip():
+        # Second source, same keyword query: a handful of real postings found elsewhere on
+        # the web (see ai/external_jobs.py), merged in -- simple concat+sort+slice, not true
+        # cross-table pagination (not worth it at this scale, see the architect's plan).
+        ext_like = f"%{q.strip()[:80]}%"
+        ext_rows = db.scalars(
+            select(ExternalJob).where(
+                ExternalJob.status == "active",
+                or_(ExternalJob.title.ilike(ext_like), ExternalJob.company_name.ilike(ext_like),
+                    ExternalJob.description.ilike(ext_like)),
+            ).order_by(ExternalJob.fetched_at.desc()).limit(20)
+        ).all()
+        items += [public_external_job(e) for e in ext_rows]
+        items.sort(key=lambda it: it.get("published_at") or "", reverse=True)
+        items = items[:20]
+
+    return {"total": total, "page": page, "items": items}
 
 
 @router.get("/jobs/{slug}")

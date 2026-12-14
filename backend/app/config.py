@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://talentmatch:talentmatch@localhost:5432/talentmatch"
     redis_url: str = "redis://localhost:6379/0"
     cors_origins: str = "http://localhost:3000"
-
+    tavily_api_key: str = ""
     # sessions
     session_minutes: int = 60 * 24 * 7
     cookie_secure: bool = False

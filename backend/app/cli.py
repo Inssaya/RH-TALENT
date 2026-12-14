@@ -261,6 +261,38 @@ def verify_email(args):
     print(f"{args.email} marked as verified")
 
 
+def pull_external_jobs(args):
+    """Pull job postings from the web for one search query: search_postings() -> extract_job()
+    -> save_external_job(), same pipeline the Celery beat task runs on a schedule, run by hand
+    while building/debugging (see agents/reports/architect-plan-2026-12-13-external-jobs.md)."""
+    import hashlib
+
+    from .ai.external_jobs import extract_job, save_external_job, search_postings
+    from .models import ExternalJob
+    saved = duplicates = skipped = 0
+    with session_factory()() as db:
+        for snippet in search_postings(args.query, args.max_results):
+            extracted = extract_job(snippet)
+            if extracted is None:
+                skipped += 1
+                continue
+            url = (extracted.get("url") or "").strip().lower()
+            dedup_key = hashlib.sha256(url.encode()).hexdigest() if url else None
+            # Check existence *before* save_external_job (which upserts) so we can tell a
+            # fresh insert from a re-affirmed duplicate for the summary line below.
+            existed_before = bool(dedup_key and db.scalar(
+                select(ExternalJob.id).where(ExternalJob.dedup_key == dedup_key)))
+            result = save_external_job(db, extracted)
+            if result is None:
+                skipped += 1
+            elif existed_before:
+                duplicates += 1
+            else:
+                saved += 1
+        db.commit()
+    print(f"saved {saved} new, {duplicates} duplicates, {skipped} skipped")
+
+
 def audit_verify(_):
     from .audit import verify_chain
     with session_factory()() as db:
@@ -304,6 +336,10 @@ def main():
     s.add_argument("name", choices=["rejections", "retention", "alerts"])
     s.set_defaults(fn=tasks)
     sub.add_parser("audit-verify").set_defaults(fn=audit_verify)
+    s = sub.add_parser("pull-external-jobs")
+    s.add_argument("--query", required=True)
+    s.add_argument("--max-results", type=int, default=5)
+    s.set_defaults(fn=pull_external_jobs)
     for name, fn in (("reset-2fa", reset_2fa), ("verify-email", verify_email)):
         s = sub.add_parser(name)
         s.add_argument("email")
