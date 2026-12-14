@@ -1,0 +1,168 @@
+"""Phase 2 (direct scraping): the site-INDEPENDENT layer.
+
+Deliberately contains no per-site CSS selectors yet: as of 2026-12-14 none of the five candidate sites was
+confirmed both allowed and reachable (see agents/reports/scraping-feasibility-2026-12-14.md). What is here is
+what any site will need, and is testable offline:
+
+- robots_allowed(): honours robots.txt, fails closed.
+- fetch_html(): honest User-Agent, per-domain delay, timeout; gives up (returns None) on 401/403/429 or a
+  bot-challenge page. It never retries under another identity and never tries to get past a block.
+- parse_jobposting_jsonld(): reads schema.org JobPosting JSON-LD, which many job sites embed for Google Jobs.
+  Free, no LLM, and stable across redesigns, so it is the first rung of the extraction cost ladder.
+- links_matching(): pull job-detail URLs off a listing page by href pattern.
+"""
+import json
+import re
+import time
+import urllib.parse
+from urllib.robotparser import RobotFileParser
+
+import httpx
+from bs4 import BeautifulSoup
+
+from .external_jobs import normalize_contract_type
+from .guard import redact_pii
+from .skills import taxonomy
+
+USER_AGENT = "TalentMatchBot/1.0 (student PFA project)"
+REQUEST_DELAY_S = 3.0  # minimum gap between two requests to the same host
+TIMEOUT_S = 20
+
+_last_hit: dict[str, float] = {}
+_robots_cache: dict[str, RobotFileParser | None] = {}
+_CHALLENGE_MARKERS = ("just a moment...", "cf-challenge", "challenges.cloudflare.com", "access denied")
+
+
+def _robots_for(url: str, client: httpx.Client | None = None) -> RobotFileParser | None:
+    """Parsed robots.txt for the URL's host, or None if it could not be read (-> treated as disallow)."""
+    p = urllib.parse.urlsplit(url)
+    origin = f"{p.scheme}://{p.netloc}"
+    if origin in _robots_cache:
+        return _robots_cache[origin]
+    rp: RobotFileParser | None
+    try:
+        r = (client or httpx).get(f"{origin}/robots.txt", headers={"User-Agent": USER_AGENT},
+                                  timeout=TIMEOUT_S, follow_redirects=True)
+        if r.status_code in (401, 403):
+            rp = RobotFileParser()
+            rp.parse(["User-agent: *", "Disallow: /"])
+        elif r.status_code >= 500:
+            rp = None
+        elif r.status_code >= 400:  # no robots.txt: everything allowed (RFC 9309)
+            rp = RobotFileParser()
+            rp.parse([])
+        else:
+            rp = RobotFileParser()
+            rp.parse(r.text.splitlines())
+    except httpx.HTTPError:
+        rp = None
+    _robots_cache[origin] = rp
+    return rp
+
+
+def robots_allowed(url: str, user_agent: str = USER_AGENT, client: httpx.Client | None = None) -> bool:
+    """True only if robots.txt was read and allows this URL. Unreadable robots.txt -> False."""
+    rp = _robots_for(url, client)
+    return bool(rp and rp.can_fetch(user_agent, url))
+
+
+def looks_blocked(status: int, body: str) -> bool:
+    if status in (401, 403, 429):
+        return True
+    head = body[:3000].lower()
+    return any(m in head for m in _CHALLENGE_MARKERS) and len(body) < 20000
+
+
+def fetch_html(url: str, client: httpx.Client | None = None, delay: float = REQUEST_DELAY_S) -> str | None:
+    """Polite GET. None when robots disallows, the request fails, or the site blocks/challenges us."""
+    if not robots_allowed(url, client=client):
+        return None
+    host = urllib.parse.urlsplit(url).netloc
+    wait = _last_hit.get(host, 0) + delay - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _last_hit[host] = time.monotonic()
+    try:
+        r = (client or httpx).get(url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT_S,
+                                  follow_redirects=True)
+    except httpx.HTTPError:
+        return None
+    if looks_blocked(r.status_code, r.text) or r.status_code >= 400:
+        return None
+    return r.text
+
+
+def links_matching(html: str, base_url: str, pattern: str, limit: int = 50) -> list[str]:
+    """Absolute, de-duplicated URLs of <a href> whose absolute URL matches `pattern` (regex), in page order."""
+    rx = re.compile(pattern)
+    seen: dict[str, None] = {}
+    for a in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+        u = urllib.parse.urljoin(base_url, a["href"]).split("#")[0]
+        if rx.search(u):
+            seen.setdefault(u)
+        if len(seen) >= limit:
+            break
+    return list(seen)
+
+
+def _jsonld_blocks(html: str) -> list[dict]:
+    out: list[dict] = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for n in node:
+                walk(n)
+        elif isinstance(node, dict):
+            t = node.get("@type")
+            if t == "JobPosting" or (isinstance(t, list) and "JobPosting" in t):
+                out.append(node)
+            walk(node.get("@graph", []))
+
+    for tag in BeautifulSoup(html, "html.parser").find_all("script", type="application/ld+json"):
+        try:
+            walk(json.loads(tag.string or tag.get_text() or ""))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _text(v) -> str:
+    v = str(v or "")
+    if "<" not in v:  # plain text (e.g. a URL): skip the HTML parser
+        return re.sub(r"\s+", " ", v).strip()
+    return re.sub(r"\s+", " ", BeautifulSoup(v, "html.parser").get_text(" ")).strip()
+
+
+def parse_jobposting_jsonld(html: str, url: str) -> list[dict]:
+    """schema.org JobPosting blocks -> dicts shaped like external_jobs.extract_job() output (feed straight into
+    save_external_job). Missing fields stay empty, nothing is guessed. Description goes through PII redaction."""
+    jobs = []
+    for b in _jsonld_blocks(html):
+        org = b.get("hiringOrganization")
+        company = _text(org.get("name") if isinstance(org, dict) else org)
+        loc = b.get("jobLocation")
+        loc = loc[0] if isinstance(loc, list) and loc else loc
+        addr = loc.get("address") if isinstance(loc, dict) else None
+        addr = addr if isinstance(addr, dict) else {}
+        country = addr.get("addressCountry")
+        country = _text(country.get("name") if isinstance(country, dict) else country)
+        etype = b.get("employmentType")
+        etype = " ".join(etype) if isinstance(etype, list) else (etype or "")
+        # schema.org uses FULL_TIME / PART_TIME / CONTRACTOR / TEMPORARY / INTERN
+        etype = etype.replace("_", " ").replace("CONTRACTOR", "contractor")
+        description = _text(b.get("description"))
+        title = _text(b.get("title"))
+        found = taxonomy().find_in_text(f"{title} {description}")
+        jobs.append({
+            "url": _text(b.get("url")) or url,
+            "title": title,
+            "company_name": company,
+            "city": _text(addr.get("addressLocality")),
+            "country": country,
+            "remote": "remote" if str(b.get("jobLocationType", "")).upper() == "TELECOMMUTE" else None,
+            "contract_type": normalize_contract_type(etype),
+            "description": redact_pii(description)[:600],
+            "skills": [taxonomy().label(sid) for sid in found],
+            "posted_at": _text(b.get("datePosted")) or None,
+        })
+    return jobs

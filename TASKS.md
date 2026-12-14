@@ -4,6 +4,29 @@ Session log for work done on this repo by Claude Code across the team's machines
 
 ---
 
+## 2026-12-14 — cloud session (Claude, no Docker/.env/API keys)
+
+External jobs, Phase 2 prep (CLAUDE.md order). Unit tests only; nothing deployed, full stack not run.
+1. **Fixed shipped bugs** in `ai/external_jobs.py`: `normalize_contract_type()` maps CDI/Temps plein/Stage/PFE/...
+   to the schema vocabulary (unknown/part-time -> ""); `clean_url()`/`url_dedup_key()` strip `utm_*`, click ids
+   and fragments before hashing (plain URLs hash exactly as before, so old rows still dedup). Tests:
+   `backend/tests/test_external_jobs.py` (32 cases, no DB needed).
+2. **Feasibility check** -> `agents/reports/scraping-feasibility-2026-12-14.md`. Result: **no site confirmed
+   scrapeable.** ReKrute: WAF 403 to our honest UA + listing pages disallowed for AI bots. Emploi.ma: Cloudflare
+   JS challenge. MarocAnnonces: robots `Disallow: /` for everyone but Google/Bing. Anapec + Mjobs: unreachable
+   from the cloud IP (unverified, retry from a home network). I did not spoof a browser UA to get around blocks.
+3. **Built the site-independent layer** `ai/scraping.py` (robots_allowed fail-closed, polite `fetch_html` that
+   gives up on 403/challenge, `links_matching`, schema.org JobPosting JSON-LD parser w/ PII redaction) +
+   `beautifulsoup4` in pyproject (needs `docker compose up -d --build backend`). Tests: `tests/test_scraping.py`
+   against a **synthetic** fixture (labelled; replace with a real saved page once a site is cleared).
+   Not built: per-site selectors, cross-source dedup, staleness, beat task, admin health (items 5-12).
+
+**Decision needed from Yassine/Mehdi:** check Anapec and Mjobs by hand (robots.txt + view-source). If neither
+works, Phase 2 scraping as planned is blocked; consider feeds/APIs/partnerships or keeping Phase 1 only.
+Note: the session network environment `rh-talent` was created to allow those 5 hosts.
+
+---
+
 ## 2026-12-13 — ASUS (Yassine)
 
 Fixed the PII compliance gap found via comparing a friend's reference repo (TalentAI): `redact_pii()` only

@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- SYNTHETIC fixture written by hand to mimic the schema.org JobPosting JSON-LD that many job sites embed.
+     NOT a saved real page: no candidate site could be fetched when this was written (see
+     agents/reports/scraping-feasibility-2026-12-14.md). Replace with a real saved page once a site is cleared. -->
+<html><head><title>Développeur Python - Exemple SA</title>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+ {"@type":"WebSite","name":"Example board"},
+ {"@type":"JobPosting","title":"Développeur Python","url":"https://jobs.example.test/offre/42?utm_source=x",
+  "description":"<p>Nous cherchons un dev avec <b>Python</b>, Docker et SQL. Contact: rh@exemple.test</p>",
+  "datePosted":"2026-12-01","employmentType":["FULL_TIME"],
+  "hiringOrganization":{"@type":"Organization","name":"Exemple SA"},
+  "jobLocation":{"@type":"Place","address":{"@type":"PostalAddress","addressLocality":"Casablanca","addressCountry":"MA"}}}
+]}
+</script></head>
+<body><a href="/offre/42">Développeur Python</a><a href="/offre/43#top">Data analyst</a>
+<a href="/offre/42">dup</a><a href="/about">About</a></body></html>
