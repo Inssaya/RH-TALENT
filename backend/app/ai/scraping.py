@@ -160,9 +160,70 @@ def parse_jobposting_jsonld(html: str, url: str) -> list[dict]:
             "city": _text(addr.get("addressLocality")),
             "country": country,
             "remote": "remote" if str(b.get("jobLocationType", "")).upper() == "TELECOMMUTE" else None,
-            "contract_type": normalize_contract_type(etype),
+            "contract_type": normalize_contract_type(f"{etype} {title}"),  # title catches "stage PFE"
             "description": redact_pii(description)[:600],
             "skills": [taxonomy().label(sid) for sid in found],
             "posted_at": _text(b.get("datePosted")) or None,
         })
     return jobs
+
+
+# --------------------------------------------------------------------------------------------------------
+# Site: joblia.ma (internships / PFE). Checked 2026-12-14: robots.txt allows `*` (only /wp-admin/ disallowed),
+# listing pages are server-rendered, and every detail page embeds a schema.org JobPosting block, so no CSS
+# selectors and no LLM are needed. See agents/reports/scraping-feasibility-2026-12-14.md.
+# --------------------------------------------------------------------------------------------------------
+JOBLIA_LISTING = "https://joblia.ma/offres-emploi/contrat/stage/"
+_JOBLIA_JOB = r"^https://joblia\.ma/offres-emploi/(?!secteur/|contrat/|ville/|page/)[^/]+/$"
+
+
+def joblia_listing_url(page: int = 1) -> str:
+    return JOBLIA_LISTING if page <= 1 else f"{JOBLIA_LISTING}page/{page}/"
+
+
+def list_job_urls_joblia(html: str, base_url: str = JOBLIA_LISTING) -> list[str]:
+    """Job-detail URLs on one listing page (the <h2><a> cards), in page order, de-duplicated."""
+    rx = re.compile(_JOBLIA_JOB)
+    seen: dict[str, None] = {}
+    for h2 in BeautifulSoup(html, "html.parser").find_all("h2"):
+        a = h2.find("a", href=True)
+        if a:
+            u = urllib.parse.urljoin(base_url, a["href"])
+            if rx.search(u):
+                seen.setdefault(u)
+    return list(seen)
+
+
+def scrape_joblia(max_pages: int = 2, max_jobs: int = 20, client: httpx.Client | None = None,
+                  delay: float = REQUEST_DELAY_S) -> dict:
+    """Scrape internship offers. Returns {"jobs": [extract_job-shaped dicts], "stats": {...}}; saving is the
+    caller's job (external_jobs.save_external_job). stats feeds the per-site health row (plan item 8):
+    pages, urls, parsed, no_jsonld (a rise means the site changed), blocked."""
+    stats = {"pages": 0, "urls": 0, "parsed": 0, "no_jsonld": 0, "blocked": 0}
+    jobs: list[dict] = []
+    for page in range(1, max_pages + 1):
+        html = fetch_html(joblia_listing_url(page), client=client, delay=delay)
+        if html is None:
+            stats["blocked"] += 1
+            break
+        stats["pages"] += 1
+        urls = list_job_urls_joblia(html)
+        if not urls:  # empty page = end of pagination
+            break
+        for u in urls:
+            if len(jobs) >= max_jobs:
+                break
+            stats["urls"] += 1
+            detail = fetch_html(u, client=client, delay=delay)
+            if detail is None:
+                stats["blocked"] += 1
+                continue
+            parsed = parse_jobposting_jsonld(detail, u)
+            if not parsed:
+                stats["no_jsonld"] += 1
+                continue
+            jobs.append(parsed[0])
+            stats["parsed"] += 1
+        if len(jobs) >= max_jobs:
+            break
+    return {"jobs": jobs, "stats": stats}

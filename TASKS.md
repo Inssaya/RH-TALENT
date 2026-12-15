@@ -21,7 +21,13 @@ External jobs, Phase 2 prep (CLAUDE.md order). Unit tests only; nothing deployed
    against a **synthetic** fixture (labelled; replace with a real saved page once a site is cleared).
    Not built: per-site selectors, cross-source dedup, staleness, beat task, admin health (items 5-12).
 
-**Decision needed from Yassine/Mehdi:** check Anapec and Mjobs by hand (robots.txt + view-source). If neither
+**Update (same day, after user asked to try other sites):** joblia.ma (internships/PFE) passes robots + raw HTML +
+JSON-LD, and is built end to end: `scraping.scrape_joblia()` (listing -> detail -> JobPosting JSON-LD, 0 LLM calls,
+returns stats for the health row), real trimmed fixtures + 3 tests (41 tests total pass). Live run parsed 3/3 jobs.
+`INTERN` + "PFE" in title now maps to `internship_pfe`. Still to do: wire into `save_external_job` + a daily Celery task
+(one site/day), cross-source dedup, expiry, admin health. ToS of joblia.ma not reviewed. DreamJob blocked (Cloudflare).
+
+**Earlier decision note:** check Anapec and Mjobs by hand (robots.txt + view-source). If neither
 works, Phase 2 scraping as planned is blocked; consider feeds/APIs/partnerships or keeping Phase 1 only.
 Note: the session network environment `rh-talent` was created to allow those 5 hosts.
 

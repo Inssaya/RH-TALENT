@@ -13,6 +13,16 @@ datacenter IP can differ from one seen from a home connection.
 | MarocAnnonces | `User-agent: *` -> `Disallow: /`. Only Googlebot/msnbot are allowed (and only to page 10). | Not fetched (disallowed). | **Drop.** Hard no. |
 | Mjobs.ma | Not readable. | **Unknown.** Proxy returned 502 on `/robots.txt` and `/`. | **Unverified.** Retry from another network. |
 
+## Addendum: sites tried afterwards
+| Site | Result |
+|---|---|
+| DreamJob.ma | Cloudflare JS challenge (403). Drop. |
+| Emploi-public.ma | Unreachable from the cloud IP. Unverified. |
+| Alwadifa-maroc.com | robots allows `*`, listings in raw HTML, but Arabic news-style announcements with no structured fields. Poor fit (English-only rule). |
+| **Joblia.ma** (`/offres-emploi/contrat/stage/`) | **Works.** robots.txt allows `*` (only `/wp-admin/` disallowed), listing is server-rendered (`<h2><a>` cards, pagination `/page/N/`), every detail page embeds a schema.org `JobPosting` JSON-LD (title, company, city, contract, date). French, mostly PFE internships. 0 LLM calls needed. Live test: 3/3 jobs parsed. First site built end to end (`scrape_joblia`). |
+
+Caveat: Joblia is itself a curated aggregator of company announcements, so jobs link to joblia.ma, not the employer. Its ToS was not reviewed (robots only).
+
 ## Takeaways
 - Zero of five sites are confirmed scrapeable. Two are ruled out by robots.txt/WAF/JS challenge
   (ReKrute, Emploi.ma + MarocAnnonces), two are unverified (Anapec, Mjobs).
@@ -21,8 +31,7 @@ datacenter IP can differ from one seen from a home connection.
 - Since three of five have anti-bot defences, the plan's premise (aggregate by scraping) is weaker than
   expected. Alternatives worth considering (product decision for the user): official feeds/APIs/sitemaps or
   RSS where a site offers them, partnership/contact requests, or keeping Phase 1 (Tavily) as the main source.
-- The first scraper was NOT built against a real site for this reason. `backend/app/ai/scraping.py`
-  contains only the site-independent layer (robots check, polite fetch, schema.org JobPosting parser).
+- Update: Joblia.ma passed, see the addendum. `backend/app/ai/scraping.py` has the site-independent layer plus `scrape_joblia()`.
 
 ## How to re-run
 ```

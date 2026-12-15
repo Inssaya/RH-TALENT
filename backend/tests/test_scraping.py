@@ -79,3 +79,45 @@ def test_parse_jobposting_jsonld_fixture():
 
 def test_parse_jobposting_ignores_pages_without_jobposting():
     assert scraping.parse_jobposting_jsonld("<html><script type='application/ld+json'>{bad</script></html>", "u") == []
+
+
+# ---- joblia.ma (real, trimmed pages saved 2026-12-14) ----
+LIST = pathlib.Path(__file__).parent / "fixtures" / "joblia_listing_REAL_trimmed.html"
+DETAIL = pathlib.Path(__file__).parent / "fixtures" / "joblia_detail_REAL_trimmed.html"
+
+
+def test_joblia_listing_urls():
+    urls = scraping.list_job_urls_joblia(LIST.read_text(encoding="utf-8"))
+    assert len(urls) == 3
+    assert all(u.startswith("https://joblia.ma/offres-emploi/") and u.endswith("/") for u in urls)
+    assert not any("/secteur/" in u or "/contrat/" in u or "/page/" in u for u in urls)
+    assert scraping.joblia_listing_url(1) == scraping.JOBLIA_LISTING
+    assert scraping.joblia_listing_url(3).endswith("/stage/page/3/")
+
+
+def test_joblia_detail_parse_no_llm_needed():
+    (job,) = scraping.parse_jobposting_jsonld(DETAIL.read_text(encoding="utf-8"), "https://joblia.ma/x")
+    assert job["title"] == "Circet Morocco recrute 2 stagiaires PFE en data"
+    assert job["company_name"] == "Circet"
+    assert job["city"] == "Casablanca"
+    assert job["contract_type"] == "internship_pfe"  # INTERN + "PFE" in title
+    assert job["posted_at"] == "2026-11-26"
+    assert {"Python", "SQL"} <= set(job["skills"])
+
+
+def test_scrape_joblia_end_to_end_offline():
+    listing, detail = LIST.read_text(encoding="utf-8"), DETAIL.read_text(encoding="utf-8")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        p = req.url.path
+        if p == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /wp-admin/")
+        if p == "/offres-emploi/contrat/stage/":
+            return httpx.Response(200, text=listing)
+        if p.startswith("/offres-emploi/contrat/stage/page/"):
+            return httpx.Response(200, text="<html></html>")  # empty page ends pagination
+        return httpx.Response(200, text=detail)
+    c = httpx.Client(transport=httpx.MockTransport(handler))
+    out = scraping.scrape_joblia(max_pages=3, max_jobs=10, client=c, delay=0)
+    assert out["stats"] == {"pages": 2, "urls": 3, "parsed": 3, "no_jsonld": 0, "blocked": 0}
+    assert len(out["jobs"]) == 3 and out["jobs"][0]["contract_type"] == "internship_pfe"
