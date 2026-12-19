@@ -9,6 +9,7 @@ next function, and ai/extraction.py for the extraction pattern this mirrors.
 import hashlib
 import re
 import urllib.parse
+from datetime import datetime, timezone
 
 import httpx  # Same HTTP library already used everywhere else in this backend (ai/llm.py,
               # ai/parsing.py's Mistral OCR call) -- using the same one everywhere means
@@ -45,6 +46,17 @@ def clean_url(url: str) -> str:
                                         urllib.parse.urlencode(kept), ""))
     except ValueError:
         return url
+
+
+def parse_posted_at(value) -> datetime | None:
+    """ISO date or datetime string from a job page -> aware datetime (UTC if no zone), or None."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def url_dedup_key(url: str) -> str:
@@ -188,10 +200,13 @@ def save_external_job(db: Session, extracted: dict | None) -> ExternalJob | None
 
     url = clean_url(url)
     dedup_key = url_dedup_key(url)
+    posted_at = parse_posted_at(extracted.get("posted_at"))
     existing = db.scalar(select(ExternalJob).where(ExternalJob.dedup_key == dedup_key))
     if existing:
         # Same posting seen again: just re-affirm it's still live, never insert a duplicate.
         existing.fetched_at = now()
+        if existing.posted_at is None and posted_at:
+            existing.posted_at = posted_at
         return existing
 
     description = (extracted.get("description") or "").strip()
@@ -224,6 +239,7 @@ def save_external_job(db: Session, extracted: dict | None) -> ExternalJob | None
         source_url=url,
         dedup_key=dedup_key,
         embedding=embedding,
+        posted_at=posted_at,
         status="active",
     )
     db.add(obj)

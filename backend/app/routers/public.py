@@ -1,4 +1,7 @@
 """Public API: job board, account-less application, tracking by magic link."""
+import re
+from datetime import timedelta
+
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, EmailStr
@@ -43,6 +46,18 @@ def public_job(job: Job, org: Organization, draft: dict | None = None) -> dict:
             "description", "missions", "min_years_experience", "education_level", "languages", "skills_required",
             "skills_nice", "requirements", "salary_min", "salary_max", "currency", "lang")}
     return out
+
+
+EXTERNAL_MAX_AGE_DAYS = 60
+_AI_DATA_RX = re.compile(r"\b(data|ai|ia|ml|nlp|machine learning|deep learning|big data|intelligence artificielle|"
+                         r"data science|analytics|power bi|bi)\b", re.I)
+_PFE_RX = re.compile(r"\bpfe\b|fin d.etudes", re.I)
+
+
+def _priority(contract_type: str, text: str) -> int:
+    """Ranking tier: 2 = PFE and AI/data, 1 = PFE or AI/data, 0 = everything else."""
+    pfe = contract_type == "internship_pfe" or bool(_PFE_RX.search(text or ""))
+    return int(pfe) + int(bool(_AI_DATA_RX.search(text or "")))
 
 
 def public_external_job(ext: ExternalJob) -> dict:
@@ -106,27 +121,35 @@ def search(q: str = "", city: str = "", remote: str = "", contract: str = "", se
         stmt = stmt.where(or_(Job.title.ilike(like), Organization.name.ilike(like),
                               JobVersion.draft["description"].astext.ilike(like),
                               func.cast(JobVersion.draft["skills_required"], Text).ilike(like)))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = db.execute(stmt.order_by(Job.published_at.desc()).offset((page - 1) * 20).limit(20)).all()
-    items = [public_job(j, o) for j, o in rows]
+    # Merge platform jobs and external jobs into one ranked list, then paginate it. Order: priority tier first
+    # (PFE and/or AI/data topics), then platform jobs before external ones, then newest first. A few hundred
+    # to a few thousand rows, so ranking in Python is fine here.
+    internal = db.execute(stmt.order_by(Job.published_at.desc()).limit(500)).all()
+    entries = [(_priority(j.contract_type, j.title), 1, it["published_at"] or "", it)
+               for j, o in internal for it in [public_job(j, o)]]
 
-    if q.strip():
-        # Second source, same keyword query: a handful of real postings found elsewhere on
-        # the web (see ai/external_jobs.py), merged in -- simple concat+sort+slice, not true
-        # cross-table pagination (not worth it at this scale, see the architect's plan).
-        ext_like = f"%{q.strip()[:80]}%"
-        ext_rows = db.scalars(
-            select(ExternalJob).where(
-                ExternalJob.status == "active",
-                or_(ExternalJob.title.ilike(ext_like), ExternalJob.company_name.ilike(ext_like),
-                    ExternalJob.description.ilike(ext_like)),
-            ).order_by(ExternalJob.fetched_at.desc()).limit(20)
-        ).all()
-        items += [public_external_job(e) for e in ext_rows]
-        items.sort(key=lambda it: it.get("published_at") or "", reverse=True)
-        items = items[:20]
+    if not sector.strip():  # external jobs carry no sector
+        recent = now() - timedelta(days=EXTERNAL_MAX_AGE_DAYS)
+        ext_stmt = select(ExternalJob).where(
+            ExternalJob.status == "active", func.coalesce(ExternalJob.posted_at, ExternalJob.fetched_at) >= recent)
+        if q.strip():
+            ext_like = f"%{q.strip()[:80]}%"
+            ext_stmt = ext_stmt.where(or_(ExternalJob.title.ilike(ext_like), ExternalJob.company_name.ilike(ext_like),
+                                          ExternalJob.description.ilike(ext_like),
+                                          func.cast(ExternalJob.skills, Text).ilike(ext_like)))
+        if city.strip():
+            ext_stmt = ext_stmt.where(ExternalJob.city.ilike(f"%{city.strip()[:60]}%"))
+        if remote in ("onsite", "hybrid", "remote"):
+            ext_stmt = ext_stmt.where(ExternalJob.remote == remote)
+        if contract:
+            ext_stmt = ext_stmt.where(ExternalJob.contract_type == contract)
+        for e in db.scalars(ext_stmt.limit(3000)).all():
+            it = public_external_job(e)
+            entries.append((_priority(e.contract_type, e.title), 0, it["published_at"] or "", it))
 
-    return {"total": total, "page": page, "items": items}
+    entries.sort(key=lambda t: (t[0], t[1], t[2]), reverse=True)
+    items = [t[3] for t in entries[(page - 1) * 20: page * 20]]
+    return {"total": len(entries), "page": page, "items": items}
 
 
 @router.get("/jobs/{slug}")
