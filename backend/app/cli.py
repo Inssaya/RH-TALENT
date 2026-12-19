@@ -293,6 +293,38 @@ def pull_external_jobs(args):
     print(f"saved {saved} new, {duplicates} duplicates, {skipped} skipped")
 
 
+def scrape_joblia_cmd(args):
+    """Scrape internship/PFE offers from joblia.ma page by page, saving and committing after each page so
+    a crash or Ctrl-C keeps what was already collected. Also appends every job to a JSONL file."""
+    import json
+
+    from .ai.external_jobs import save_external_job, url_dedup_key
+    from .ai.scraping import scrape_joblia
+    from .models import ExternalJob
+    got = new = dup = 0
+    page = args.start_page
+    with session_factory()() as db, open(args.out, "a", encoding="utf-8") as fh:
+        while got < args.max_jobs and page < args.start_page + args.max_pages:
+            out = scrape_joblia(max_pages=1, max_jobs=args.max_jobs - got, start_page=page)
+            st = out["stats"]
+            for job in out["jobs"]:
+                key = url_dedup_key(job["url"])
+                existed = bool(db.scalar(select(ExternalJob.id).where(ExternalJob.dedup_key == key)))
+                if save_external_job(db, job) is None:
+                    continue
+                dup += existed
+                new += not existed
+                got += 1
+                fh.write(json.dumps(job, ensure_ascii=False) + "\n")
+            db.commit()
+            fh.flush()
+            print(f"page {page}: {st} | total {got} (new {new}, duplicates {dup})", flush=True)
+            if st["urls"] == 0 or st["blocked"]:
+                break
+            page += 1
+    print(f"done: {got} jobs ({new} new, {dup} duplicates), last page {page}")
+
+
 def audit_verify(_):
     from .audit import verify_chain
     with session_factory()() as db:
@@ -340,6 +372,12 @@ def main():
     s.add_argument("--query", required=True)
     s.add_argument("--max-results", type=int, default=5)
     s.set_defaults(fn=pull_external_jobs)
+    s = sub.add_parser("scrape-joblia")
+    s.add_argument("--max-jobs", type=int, default=300)
+    s.add_argument("--max-pages", type=int, default=60)
+    s.add_argument("--start-page", type=int, default=1)
+    s.add_argument("--out", default="/tmp/joblia_jobs.jsonl")
+    s.set_defaults(fn=scrape_joblia_cmd)
     for name, fn in (("reset-2fa", reset_2fa), ("verify-email", verify_email)):
         s = sub.add_parser(name)
         s.add_argument("email")

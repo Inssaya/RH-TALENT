@@ -195,13 +195,13 @@ def list_job_urls_joblia(html: str, base_url: str = JOBLIA_LISTING) -> list[str]
 
 
 def scrape_joblia(max_pages: int = 2, max_jobs: int = 20, client: httpx.Client | None = None,
-                  delay: float = REQUEST_DELAY_S) -> dict:
+                  delay: float = REQUEST_DELAY_S, start_page: int = 1) -> dict:
     """Scrape internship offers. Returns {"jobs": [extract_job-shaped dicts], "stats": {...}}; saving is the
     caller's job (external_jobs.save_external_job). stats feeds the per-site health row (plan item 8):
     pages, urls, parsed, no_jsonld (a rise means the site changed), blocked."""
     stats = {"pages": 0, "urls": 0, "parsed": 0, "no_jsonld": 0, "blocked": 0}
     jobs: list[dict] = []
-    for page in range(1, max_pages + 1):
+    for page in range(start_page, start_page + max_pages):
         html = fetch_html(joblia_listing_url(page), client=client, delay=delay)
         if html is None:
             stats["blocked"] += 1

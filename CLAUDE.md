@@ -28,7 +28,11 @@ real URL with a "via <source>" badge; no detail page, no ApplyPanel changes.
 `agents/reports/architect-plan-2026-12-13-external-jobs.md`.
 Tavily now gets `exclude_domains=SCRAPE_TARGET_DOMAINS` (added, NOT yet deployed/tested).
 
-**Phase 2 — TO DO (direct scraping of 5 Moroccan sites)**. Full plan:
+**Phase 2 — IN PROGRESS.** Reality check (2026-12-14, `agents/reports/scraping-feasibility-2026-12-14.md`): of the 5
+planned sites NONE is scrapeable (ReKrute WAF/robots, Emploi.ma Cloudflare, MarocAnnonces robots Disallow, Anapec/Mjobs
+unreachable from cloud, retry from home). joblia.ma (internships/PFE) works: `scrape_joblia()` in `ai/scraping.py`
+(JSON-LD, no LLM), CLI `scrape-joblia --max-jobs 300`. Still to do for Joblia: daily Celery task, expiry, admin health,
+ToS review. Original plan below, adapt it to Joblia-type sites (schema.org JobPosting JSON-LD first): Full plan:
 `agents/reports/architect-plan-2026-12-14-external-jobs-phase2-scraping.md`. Agreed refinements:
 1. Fix shipped bugs first: normalize `contract_type` to schema vocabulary (`permanent`, `fixed_term`,
    `internship`, `apprenticeship`, `freelance`, ...; French "CDI/Temps plein/Stage..." -> mapped, unknown -> "");
