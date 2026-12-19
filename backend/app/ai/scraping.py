@@ -164,8 +164,54 @@ def parse_jobposting_jsonld(html: str, url: str) -> list[dict]:
             "description": redact_pii(description)[:600],
             "skills": [taxonomy().label(sid) for sid in found],
             "posted_at": _text(b.get("datePosted")) or None,
+            "valid_through": _text(b.get("validThrough")) or None,
         })
     return jobs
+
+
+def scrape_detail_urls(urls: list[str], client: httpx.Client | None = None, delay: float = REQUEST_DELAY_S) -> dict:
+    """Fetch each detail URL politely and parse its JobPosting JSON-LD. Skips expired offers (validThrough in
+    the past). Returns {"jobs": [...], "stats": {...}} like scrape_joblia."""
+    stats = {"urls": 0, "parsed": 0, "no_jsonld": 0, "blocked": 0, "expired": 0}
+    jobs: list[dict] = []
+    today = time.strftime("%Y-%m-%d")
+    for u in urls:
+        stats["urls"] += 1
+        html = fetch_html(u, client=client, delay=delay)
+        if html is None:
+            stats["blocked"] += 1
+            continue
+        parsed = parse_jobposting_jsonld(html, u)
+        if not parsed:
+            stats["no_jsonld"] += 1
+            continue
+        if (parsed[0]["valid_through"] or "9999")[:10] < today:
+            stats["expired"] += 1
+            continue
+        jobs.append(parsed[0])
+        stats["parsed"] += 1
+    return {"jobs": jobs, "stats": stats}
+
+
+# --------------------------------------------------------------------------------------------------------
+# Site: stagiaires.ma (internships / first jobs). Checked 2026-12-19: robots.txt `*` allows everything except
+# /api/ and URLs with a query string, Crawl-delay 1, and it publishes its offer sitemaps; every detail page
+# embeds a schema.org JobPosting. So: sitemap -> detail pages -> JSON-LD, no CSS selectors, no LLM.
+# --------------------------------------------------------------------------------------------------------
+STAGIAIRES_SITEMAPS = ["https://www.stagiaires.ma/offre-sitemap.xml", "https://www.stagiaires.ma/offre-sitemap2.xml"]
+_STAGIAIRES_OFFER = r"^https://www\.stagiaires\.ma/stage-emploi-maroc/\d+-[^/?#]+$"
+
+
+def stagiaires_offer_urls(client: httpx.Client | None = None, delay: float = 2.0) -> list[str]:
+    """Offer URLs from the published sitemaps, in sitemap order (newest first), de-duplicated."""
+    rx = re.compile(_STAGIAIRES_OFFER)
+    seen: dict[str, None] = {}
+    for sm in STAGIAIRES_SITEMAPS:
+        xml = fetch_html(sm, client=client, delay=delay)
+        for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", xml or ""):
+            if rx.search(loc):
+                seen.setdefault(loc)
+    return list(seen)
 
 
 # --------------------------------------------------------------------------------------------------------

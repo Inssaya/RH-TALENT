@@ -325,6 +325,41 @@ def scrape_joblia_cmd(args):
     print(f"done: {got} jobs ({new} new, {dup} duplicates), last page {page}")
 
 
+def scrape_stagiaires_cmd(args):
+    """Scrape offers listed in stagiaires.ma's sitemap, newest first, in batches of 25: each batch is saved and
+    committed before the next, and every job is appended to a JSONL file."""
+    import json
+
+    from .ai.external_jobs import save_external_job, url_dedup_key
+    from .ai.scraping import scrape_detail_urls, stagiaires_offer_urls
+    from .models import ExternalJob
+    urls = stagiaires_offer_urls()[args.offset:]
+    print(f"sitemap offers available: {len(urls)} (after offset {args.offset})", flush=True)
+    got = new = dup = 0
+    with session_factory()() as db, open(args.out, "a", encoding="utf-8") as fh:
+        for i in range(0, len(urls), 25):
+            if got >= args.max_jobs:
+                break
+            out = scrape_detail_urls(urls[i:i + 25], delay=args.delay)
+            for job in out["jobs"]:
+                if got >= args.max_jobs:
+                    break
+                existed = bool(db.scalar(select(ExternalJob.id).where(ExternalJob.dedup_key == url_dedup_key(job["url"]))))
+                if save_external_job(db, job) is None:
+                    continue
+                dup += existed
+                new += not existed
+                got += 1
+                fh.write(json.dumps(job, ensure_ascii=False) + "\n")
+            db.commit()
+            fh.flush()
+            print(f"batch {i // 25 + 1}: {out['stats']} | total {got} (new {new}, duplicates {dup})", flush=True)
+            if out["stats"]["blocked"] >= 10:
+                print("too many blocked requests, stopping")
+                break
+    print(f"done: {got} jobs ({new} new, {dup} duplicates)")
+
+
 def audit_verify(_):
     from .audit import verify_chain
     with session_factory()() as db:
@@ -378,6 +413,12 @@ def main():
     s.add_argument("--start-page", type=int, default=1)
     s.add_argument("--out", default="/tmp/joblia_jobs.jsonl")
     s.set_defaults(fn=scrape_joblia_cmd)
+    s = sub.add_parser("scrape-stagiaires")
+    s.add_argument("--max-jobs", type=int, default=300)
+    s.add_argument("--offset", type=int, default=0)
+    s.add_argument("--delay", type=float, default=2.0)
+    s.add_argument("--out", default="/tmp/stagiaires_jobs.jsonl")
+    s.set_defaults(fn=scrape_stagiaires_cmd)
     for name, fn in (("reset-2fa", reset_2fa), ("verify-email", verify_email)):
         s = sub.add_parser(name)
         s.add_argument("email")
