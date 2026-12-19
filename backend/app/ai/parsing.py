@@ -129,13 +129,15 @@ def _rtf(data: bytes) -> str:
 
 def _ocr_mistral(data: bytes, mime: str) -> tuple[str, float] | None:
     s = get_settings()
-    if not s.mistral_api_key:
+    key = s.ocr_api_key or s.mistral_api_key
+    base = (s.ocr_base_url or s.mistral_base_url).rstrip("/")
+    if not key or "mistral" not in base:  # OCR exists only on Mistral: skip cleanly rather than 404 on another provider
         return None
     kind = "image_url" if mime.startswith("image/") else "document_url"
     url = f"data:{mime};base64,{base64.b64encode(data).decode()}"
     try:
-        r = httpx.post(f"{s.mistral_base_url}/ocr", timeout=120,
-                       headers={"Authorization": f"Bearer {s.mistral_api_key}"},
+        r = httpx.post(f"{base}/ocr", timeout=120,
+                       headers={"Authorization": f"Bearer {key}"},
                        json={"model": s.ocr_model, "document": {"type": kind, kind: url}})
         r.raise_for_status()
         return "\n\n".join(p.get("markdown", "") for p in r.json().get("pages", [])), 0.9

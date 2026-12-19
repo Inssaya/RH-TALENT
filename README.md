@@ -82,8 +82,8 @@ All settings are environment variables (`backend/app/config.py`, documented in `
 
 | Capability | Variables | Notes |
 |---|---|---|
-| LLM extraction, chatbot, requirement evidence | `MISTRAL_API_KEY`, `LLM_MODEL` | Off by default. CV text is sent with name and contact details removed. Responses are cached in Redis. |
-| OCR for scans and photos | `OCR_MODEL` (Mistral), Tesseract in the default image | Order: Mistral OCR, then Tesseract, else the CV is flagged "to check". Build with `--build-arg WITH_OCR=0` for a smaller image. |
+| LLM extraction, chatbot, requirement evidence | `MISTRAL_API_KEY`, `MISTRAL_BASE_URL` (default `https://api.mistral.ai/v1`), `LLM_MODEL` (default `mistral-small-latest`) | Off by default. CV text is sent with name and contact details removed. Responses are cached in Redis. The client speaks the OpenAI-compatible chat format, so another compatible provider also works for chat (but then OCR needs its own settings, next row). |
+| OCR for scans and photos | `OCR_MODEL` (Mistral), optional `OCR_BASE_URL` / `OCR_API_KEY`, Tesseract in the default image | Order: Mistral OCR, then Tesseract, else the CV is flagged "to check". OCR exists only on Mistral: it reuses the Mistral key/URL unless `OCR_*` is set, and is skipped (Tesseract) when the base URL is not Mistral. Build with `--build-arg WITH_OCR=0` for a smaller image. |
 | Embeddings | `EMBEDDINGS_PROVIDER` = `hash` (default, offline) / `mistral` / `bge-m3`, `SEM_LOW`, `SEM_HIGH` | `bge-m3` needs `pip install ".[bge]"`. Recalibrate `SEM_LOW/HIGH` when changing provider (`docs/evaluation.md`). |
 | Antivirus | `CLAMAV_HOST`, `docker compose --profile antivirus up -d` | Without it, uploads are only type-checked (magic bytes), size-limited and stored privately. |
 | File storage | `STORAGE_BACKEND=s3`, `S3_*` | Needs the `s3` extra (included in the image). Default: local volume. |
@@ -108,8 +108,9 @@ All settings are environment variables (`backend/app/config.py`, documented in `
 
 Be aware of these before using the platform with real candidates.
 
-- **No real LLM call has ever been made** (no API key during development). The LLM paths are written but untested
-  against the real Mistral API; the verified behaviour is the rule-based mode.
+- **Real LLM calls are only partly verified.** Development used an OpenAI-compatible key (`gpt-4o-mini`) for chat
+  and extraction; the Mistral endpoints (including Mistral OCR) are the documented defaults but have not been
+  exercised end to end on this project yet. The fully verified behaviour is the rule-based mode.
 - **No human-annotated evaluation set exists.** Reported quality numbers are synthetic and prove non-regression,
   not real-world accuracy. The annotation tool of the specification is not built (the bench reads the same JSON
   format, so an annotated set can be dropped in).

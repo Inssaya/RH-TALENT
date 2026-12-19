@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     mistral_base_url: str = "https://api.mistral.ai/v1"
     llm_model: str = "mistral-small-latest"
     ocr_model: str = "mistral-ocr-latest"
+    # OCR is a Mistral-only endpoint. These default to the Mistral settings above, but can be set apart
+    # (e.g. when the chat model runs on another OpenAI-compatible provider, OCR must still hit Mistral).
+    ocr_base_url: str = ""
+    ocr_api_key: str = ""
     embeddings_provider: str = "hash"  # hash | bge-m3 | mistral
     embedding_dim: int = 1024
     sem_low: float = 0.05   # cosine mapped to 0 (calibrated per embeddings provider)
