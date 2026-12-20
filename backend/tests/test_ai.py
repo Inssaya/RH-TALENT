@@ -174,3 +174,39 @@ def test_arabic_cv_extraction():
     ids = {s["id"] for s in p["skills"]}
     assert {"machine_learning", "python"} <= ids and p["education_level"] == 7
     assert p["total_months"] >= 48 and {lg["code"] for lg in p["languages"]} == {"ar", "fr"}
+
+
+_TWO_COLUMN_CV = """YASSINE EXAMPLE
+Futur ingénieur en IA & LLM – À la recherche d'un stage PFE (6 mois, février 2027)
+Email : someone@example.org | Tél : +212 6 00 00 00 00 | Casablanca, Maroc
+GitHub : github.com/someone | Portfolio : someone.example.app
+
+■ EXPÉRIENCE PROFESSIONNELLE
+Stagiaire Ingénieur Data et IA | Aptiv, Tanger 01/07/2026 – 31/08/2026
+• Assistant RAG agentique.
+Stagiaire Ingénieur Logiciel | Agence Web, Casablanca 01/07/2024 – 01/08/2024
+• Chatbot Laravel.
+
+■ FORMATION ACADÉMIQUE
+École Marocaine des Sciences de l'Ingénieur (EMSI), Casablanca 2022 – 2027 (prévu)
+
+■ COMPÉTENCES LINGUISTIQUES
+
+Arabe
+Langue maternelle
+
+Français
+B2
+"""
+
+
+def test_rules_read_a_two_column_cv_correctly():
+    from app.ai.extraction import extract_rules
+    r = extract_rules(_TWO_COLUMN_CV)
+    assert r["title"] == "Futur ingénieur en IA & LLM"            # not the GitHub/portfolio line
+    assert r["location"] == "Casablanca, Maroc"
+    assert r["summary"].startswith("À la recherche d'un stage PFE")
+    assert r["total_months"] == 4                                   # two 2-month internships, not the 2022-2027 school years
+    assert [(e["title"], e["company"]) for e in r["experiences"]] == [
+        ("Stagiaire Ingénieur Data et IA", "Aptiv, Tanger"), ("Stagiaire Ingénieur Logiciel", "Agence Web, Casablanca")]
+    assert {lang["code"]: lang["level"] for lang in r["languages"]} == {"ar": "C2", "fr": "B2"}

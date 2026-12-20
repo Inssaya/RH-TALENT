@@ -26,7 +26,8 @@ _HEADERS = {
                   "formation academique", "التعليم", "الدراسة", "المؤهلات العلمية", "المؤهلات"],
     "skills": ["competences", "competences techniques", "skills", "technical skills", "technologies",
                "outils", "hard skills", "المهارات"],
-    "languages": ["langues", "languages", "اللغات"],
+    "languages": ["langues", "languages", "competences linguistiques", "langues etrangeres", "language skills",
+                  "linguistic skills", "اللغات"],
     "summary": ["profil", "profile", "summary", "resume", "a propos", "about", "objectif", "objective", "نبذة", "الملف الشخصي"],
     "other": ["centres d'interet", "interests", "loisirs", "hobbies", "certifications", "projets", "projects",
               "key projects", "references", "الهوايات", "الشهادات"],
@@ -47,7 +48,8 @@ _MON = "|".join(sorted((re.escape(fold(m)) for m in _MONTHS), key=len, reverse=T
 
 
 def _date(i: int) -> str:
-    return rf"(?:(?:(?P<m{i}>{_MON})\.?\s+|(?P<n{i}>\d{{1,2}})\s*[/.-]\s*)?(?P<y{i}>(?:19|20)\d{{2}}))"
+    # "janvier 2024", "03/2019", and the day-first "01/07/2026" (the day is read and ignored)
+    return rf"(?:(?:(?P<m{i}>{_MON})\.?\s+|(?:\d{{1,2}}\s*[/.-]\s*)?(?P<n{i}>\d{{1,2}})\s*[/.-]\s*)?(?P<y{i}>(?:19|20)\d{{2}}))"
 
 
 _NOW = r"(?P<now>present|aujourd'?hui|a ce jour|ce jour|now|current|en cours|actuel(?:lement)?|الآن|حتى الان|الحاضر)"
@@ -107,6 +109,7 @@ def split_sections(text: str) -> dict[str, str]:
     for line in text.splitlines():
         collapsed = _collapse_spaced(line)
         key = fold(collapsed).strip(" :-–—#*|•_=\t")
+        key = re.sub(r"^[^\w]+|[^\w]+$", "", key)  # decorative bullets/squares/arrows around a heading
         matched = lookup.get(key) if key and len(key) <= 40 else None
         if matched is None and collapsed != line:
             matched = lookup_nospace.get(key.replace(" ", "")) if key else None
@@ -142,7 +145,10 @@ def find_ranges(text: str) -> list[dict]:
             continue
         y1, m1 = _ym(m, 1)
         out.append({"start": (y1, m1), "end": (today.year, today.month), "span": m.span(), "current": True})
-    out = [r for r in out if 1960 <= r["start"][0] <= today.year and r["end"] >= r["start"]]
+    now_ym = (today.year, today.month)
+    for r in out:  # an end date in the future ("2026 – 2027 (expected)") is capped at today
+        r["end"] = min(r["end"], now_ym)
+    out = [r for r in out if 1960 <= r["start"][0] and r["start"] <= now_ym and r["end"] >= r["start"]]
     return sorted(out, key=lambda r: r["span"][0])
 
 
@@ -178,7 +184,7 @@ def _experiences(section: str) -> list[dict]:
         title = ""
         if len(rest) > 3:
             # original-cased heading without the trailing date range
-            title = re.sub(r"(?i)\(?\b(?:\d{1,2}\s*[/.-]\s*)?(?:19|20)\d{2}\b.*$", "", head).strip(" -–—|:,(") or head.strip()
+            title = re.sub(r"(?i)\(?\b(?:\d{1,2}\s*[/.-]\s*){0,2}(?:19|20)\d{2}\b.*$", "", head).strip(" -–—|:,(") or head.strip()
         elif li > 0 and f_lines[li - 1].strip() and (k == 0 or li - 1 > line_of(ranges[k - 1]["span"][0])):
             title = f_lines[li - 1].strip()
         elif li + 1 < nxt:
@@ -192,8 +198,11 @@ def _experiences(section: str) -> list[dict]:
                     len(fold(f_lines[nli])[: ranges[k + 1]["span"][0] - offsets[nli]].strip(" -–—|:,(")) <= 3:
                 body = "\n".join(lines[:-1])
         months = months_union([(r["start"], r["end"])])
+        company = ""
+        if "|" in title:  # "Role | Company, City"
+            title, company = (p.strip() for p in title.split("|", 1))
         exps.append({
-            "title": title[:160], "company": "",
+            "title": title[:160], "company": company[:160],
             "start": f"{r['start'][0]:04d}-{r['start'][1]:02d}",
             "end": None if r["current"] else f"{r['end'][0]:04d}-{r['end'][1]:02d}",
             "months": months, "description": body[:1500],
@@ -227,7 +236,10 @@ def _languages(text: str, section: str) -> list[dict]:
             m = re.search(rf"(?<![a-z؀-ۿ]){re.escape(fold(name))}(?![a-z؀-ۿ])", scope)
             if not m:
                 continue
-            window = scope[m.end(): m.end() + 60].split("\n")[0]
+            after = scope[m.end(): m.end() + 80].split("\n")
+            window = after[0]
+            if len(after) > 1 and not window.strip() and len(after[1].strip()) <= 25:
+                window = after[1]  # two-column layouts put the level on the next line ("Français" / "B2")
             level = None
             for lvl, kws in _LEVELS:
                 if any(re.search(rf"(?<![a-z0-9]){re.escape(fold(k))}(?![a-z0-9])", window) for k in kws):
@@ -236,6 +248,47 @@ def _languages(text: str, section: str) -> list[dict]:
             out[code] = {"code": code, "level": level}
             break
     return list(out.values())
+
+
+_CONTACT_LINE = re.compile(
+    r"@|https?://|www\.|\.(?:com|ma|app|io|dev|org|net|fr)\b|"
+    r"\b(?:e-?mail|mail|tel|tél|telephone|téléphone|phone|mobile|gsm|github|gitlab|linkedin|portfolio|site|website|"
+    r"adresse|address)\b\s*:|\+?\d[\d\s().-]{7,}\d", re.I)
+_SEEKING = re.compile(r"a la recherche|recherche (?:d.un|un|une)\b|en recherche|looking for|seeking|open to|disponible", re.I)
+_CITIES = {"casablanca", "rabat", "tanger", "tangier", "marrakech", "fes", "agadir", "meknes", "oujda", "kenitra",
+           "tetouan", "mohammedia", "el jadida", "safi", "nador", "sale", "temara", "paris", "lyon", "marseille",
+           "toulouse", "lille", "bordeaux", "nantes", "montreal", "bruxelles", "dubai", "tunis", "alger"}
+
+
+def _headline(header: str, name: str) -> tuple[str, str, str]:
+    """-> (title, tagline remainder, location) read from the lines above the first section heading.
+
+    The title is the first non-contact line after the name; "Role - looking for an internship (6 months, 2027)" is
+    split so the role is the title and the rest is kept as the summary. The location is a "City, Country" segment of a
+    contact line ("Email : ... | Tel : ... | Casablanca, Maroc")."""
+    title, rest, location = "", "", ""
+    lines = [ln.strip() for ln in header.splitlines() if ln.strip()]
+    for ln in lines[:10]:
+        if ln == name or _CONTACT_LINE.search(fold(ln)) or not 3 < len(ln) <= 160:
+            continue
+        parts = re.split(r"\s+[–—|•·]\s+|\s+-\s+", ln, maxsplit=1)
+        if len(parts) == 2 and (_SEEKING.search(fold(parts[1])) or len(ln) > 100):
+            title, rest = parts[0].strip(), parts[1].strip()
+        else:
+            title = ln
+        break
+    for ln in lines[:10]:
+        for seg in re.split(r"\s*[|•·]\s*", ln):
+            seg = seg.strip(" ,;")
+            if not seg or len(seg) > 40 or re.search(r"[\d@:/]", seg) or seg in (name, title):
+                continue
+            if re.fullmatch(r"[^\W\d_][\w' .-]*(?:,\s*[^\W\d_][\w' .-]*){0,2}", seg) and \
+                    ("," in seg or any(c in _CITIES for c in re.split(r"[ ,]+", fold(seg)))):
+                location = seg
+                break
+        if location:
+            break
+    return title[:160], rest[:300], location
 
 
 def _name(header: str, email: str) -> str:
@@ -268,8 +321,10 @@ def extract_rules(text: str) -> dict:
         exps = _experiences(exp_section)
     else:
         # no headers: treat ranges outside education-looking lines as experience
+        school = ("ecole", "universite", "university", "faculte", "institut", "lycee", "college", "cycle ")
         body = "\n".join(ln for ln in text.splitlines()
-                         if not any(k.strip() in fold(ln) for _, kws in _EDU_LEVELS for k in kws))
+                         if not any(k.strip() in fold(ln) for _, kws in _EDU_LEVELS for k in kws)
+                         and not any(w in fold(ln) for w in school))
         exps = _experiences(body)
     months = months_union([((int(e["start"][:4]), int(e["start"][5:])),
                             (int(e["end"][:4]), int(e["end"][5:])) if e["end"] else (date.today().year, date.today().month))
@@ -277,15 +332,11 @@ def extract_rules(text: str) -> dict:
     level, edu = _education(text, sections.get("education", ""))
     head_lines = [ln.strip() for ln in header.splitlines() if ln.strip()]
     name = _name(header, email)
-    title = ""
-    for ln in head_lines[:6]:
-        if ln != name and "@" not in ln and not re.search(r"\d{4,}", ln) and 3 < len(ln) < 80:
-            title = ln
-            break
+    title, tagline, location = _headline(header, name)
     return {
         "full_name": name, "email": email, "phone": phone_m.group(0).strip() if phone_m else "",
-        "location": "", "title": title or (exps[0]["title"] if exps else ""),
-        "summary": sections.get("summary", "")[:600],
+        "location": location, "title": title or (exps[0]["title"] if exps else ""),
+        "summary": (sections.get("summary", "") or tagline)[:600],
         "skills": _skills(text, sections), "raw_skills": [],
         "languages": _languages(text, sections.get("languages", "")),
         "education_level": level, "education": edu,
