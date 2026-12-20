@@ -87,3 +87,9 @@ def test_embed_never_falls_back_to_hash_vectors(monkeypatch):
     monkeypatch.setattr(httpx, "post", down)
     with pytest.raises(RuntimeError, match="embedding service unavailable"):
         emb.embed("anything")
+
+
+def test_empty_ai_search_floor_in_env_means_unset():
+    """.env.example ships `AI_SEARCH_MIN_COS=` (empty): it must not crash the app at startup."""
+    assert Settings(ai_search_min_cos="").ai_search_min_cos is None
+    assert Settings(ai_search_min_cos="0.45").ai_search_min_cos == 0.45

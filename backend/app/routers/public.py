@@ -1,4 +1,5 @@
 """Public API: job board, account-less application, tracking by magic link."""
+import logging
 import re
 from datetime import timedelta
 
@@ -44,6 +45,7 @@ from ..services import (
 )
 from ..tasks import enqueue, process
 
+log = logging.getLogger("tm.public")
 router = APIRouter(prefix="/public", tags=["public"])
 
 
@@ -114,18 +116,22 @@ def search(q: str = "", city: str = "", remote: str = "", contract: str = "", se
     # reordered"), so `total` reflects what's actually returned rather than every published job.
     if mode == "ai" and q.strip():
         AI_MATCH_LIMIT = 20
-        # Relevance cutoff: reuse the same cosine-similarity calibration ai/scoring.py's "semantic"
-        # subscore and matching.recommend_jobs already rely on. sem_low is the cosine-similarity
-        # floor below which that subscore is clamped to 0 (i.e. "not a real match"); pgvector's
-        # cosine_distance is 1 - cosine_similarity, so the equivalent distance ceiling is 1 - sem_low.
-        # Without this, a nonsense query still returned AI_MATCH_LIMIT "matches" ranked by distance
-        # alone, with no way to signal "nothing good found".
-        query_emb = embed(q.strip()[:4000])
-        distance = JobVersion.embedding.cosine_distance(query_emb)
-        ai_max_distance = 1 - get_settings().sem_low
-        rows = db.execute(stmt.where(distance <= ai_max_distance).order_by(distance)
-                          .limit(AI_MATCH_LIMIT)).all()
-        return {"total": len(rows), "page": 1, "items": [public_job(j, o) for j, o in rows]}
+        # Relevance cutoff: cosine floor below which a job is "not a real match" (AI_SEARCH_MIN_COS, else SEM_LOW);
+        # pgvector's cosine_distance is 1 - cosine_similarity, so the distance ceiling is 1 - floor. Without it a
+        # nonsense query would still return AI_MATCH_LIMIT "matches" ranked by distance alone.
+        try:
+            query_emb = embed(q.strip()[:4000])
+        except RuntimeError:
+            # The embedding service is down. Never mix in another provider's vectors; degrade to keyword search.
+            log.warning("AI search unavailable (embedding service), falling back to keyword search", exc_info=True)
+            query_emb = None
+        if query_emb is not None:
+            st = get_settings()
+            ai_max_distance = 1 - (st.ai_search_min_cos if st.ai_search_min_cos is not None else st.sem_low)
+            distance = JobVersion.embedding.cosine_distance(query_emb)
+            rows = db.execute(stmt.where(distance <= ai_max_distance).order_by(distance)
+                              .limit(AI_MATCH_LIMIT)).all()
+            return {"total": len(rows), "page": 1, "items": [public_job(j, o) for j, o in rows]}
 
     if q.strip():
         like = f"%{q.strip()[:80]}%"

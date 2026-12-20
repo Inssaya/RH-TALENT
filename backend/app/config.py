@@ -1,6 +1,7 @@
 """Application settings, read from environment variables (see .env.example)."""
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,6 +51,15 @@ class Settings(BaseSettings):
     embedding_dim: int = 1024
     sem_low: float = 0.05   # cosine mapped to 0 (calibrated per embeddings provider)
     sem_high: float = 0.55  # cosine mapped to 1
+    # Relevance floor of the "AI search" (short query vs job text). A different population from CV vs job, so it can
+    # be set on its own; unset = use sem_low. With bge-m3, nonsense queries peak around 0.39 and real ones start near 0.52.
+    ai_search_min_cos: float | None = None
+
+    @field_validator("ai_search_min_cos", mode="before")
+    @classmethod
+    def _empty_means_unset(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
     # cosine at which a CV experience counts as "relevant to the job" (scoring._relevant_months)
     exp_relevance_cos: float = 0.6
     ai_daily_cv_cap_per_org: int = 2000
