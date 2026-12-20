@@ -92,7 +92,9 @@ def apply_interview(score, interview) -> dict:
 
     score.cv_total = cv_total
     score.interview_total = round(100 * interview_sub, 2) if real else None
-    score.total = round((1 - w) * cv_total + w * 100 * interview_sub, 2)
+    # The interview only adds: a weak or missing interview must never pull the total under what the CV (plus any
+    # credit earned in the interview) already gives.
+    score.total = round(max(cv_total, (1 - w) * cv_total + w * 100 * interview_sub), 2)
     score.subscores = {k: round(v, 4) for k, v in sub.items()}
     detail["interview"] = {"weight": w, "weight_cap": INTERVIEW_WEIGHT_CAP, "sub": round(interview_sub, 4),
                            "answered": len(real), "questions": len(interview.questions), "language": interview.language}

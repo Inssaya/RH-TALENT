@@ -101,7 +101,7 @@ function Question({ q, busy, applicationId, run }: { q: any; busy: boolean; appl
   return (
     <li className="space-y-2 border-t border-slate-100 pt-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{q.ordinal + 1}. {q.text}</span>
+        <span className="font-medium">{q.ordinal}. {q.text}</span>
       </div>
       {q.kind === "gap" && <p className="muted">{t("About")}: {q.target}{q.cv_state ? ` · ${t(CV_STATE[q.cv_state] || q.cv_state)}` : ""}</p>}
       {!q.answer || !q.answer.text ? <p className="muted">{t("No answer.")}</p> : (

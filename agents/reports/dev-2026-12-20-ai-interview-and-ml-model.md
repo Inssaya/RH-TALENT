@@ -80,6 +80,13 @@ LLM rubric (gpt-4o-mini, the provider configured in `.env`; 186 synthetic answer
 - Not done in a browser: I did not click through the recruiter and candidate pages with a real account (no test account
   was created in the live database).
 
+## Bug found by the live run (fixed)
+A weak, mostly unanswered interview lowered a candidate's total (CV 93.28 -> 91.55) because the blend
+`(1-w)*cv + w*interview` drops when the interview sub-score is under the CV score. That broke the promise shown to
+candidates ("a weak or missing answer never lowers it"). The total is now `max(cv_total, blend)`, with a regression test.
+Also fixed: question numbers were shifted by one in the UI. Verified live on a demo application: invite -> candidate
+consent page -> answers autosaved -> evaluation by the worker (real LLM + ML opinion) -> recruiter panel.
+
 ## Still open
 1. bge-m3 container build/start, `tm reembed`, `tm calibrate-embeddings`, set `EMBEDDINGS_PROVIDER=bge-m3` + new `SEM_*`,
    then retrain the model. Needs hours of download.

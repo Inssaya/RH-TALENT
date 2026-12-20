@@ -87,7 +87,7 @@ export default function InterviewPage({ params }: { params: Promise<{ token: str
           <p className="muted">{t("Answer in your own words, with concrete examples (what you did, with which tools, and the result). You can skip a question. Your answers are saved as you go.")}</p>
           {v.questions.map((q) => (
             <div key={q.id} className="card space-y-2">
-              <label htmlFor={`q_${q.id}`} className="block text-sm font-medium">{q.ordinal + 1}. {q.text}</label>
+              <label htmlFor={`q_${q.id}`} className="block text-sm font-medium">{q.ordinal}. {q.text}</label>
               <textarea id={`q_${q.id}`} className="input min-h-32" maxLength={MAX} value={answers[q.id] || ""}
                 onChange={(e) => { setAnswers((a) => ({ ...a, [q.id]: e.target.value })); setSaved((s) => ({ ...s, [q.id]: false })); }}
                 onBlur={() => save(q.id)} />

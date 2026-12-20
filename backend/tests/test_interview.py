@@ -63,7 +63,8 @@ def test_interview_flow_hybrid_score_rating_feedback_and_erasure(client):
     detail = client.get(f"/api/applications/{app_id}").json()
     s = iv["score"]
     assert s["cv_total"] is not None and 0 < s["weight"] <= 0.20  # capped
-    assert s["total"] <= 100 and abs(s["total"] - ((1 - s["weight"]) * s["cv_total"] + s["weight"] * s["interview_total"])) < 0.02
+    blend = (1 - s["weight"]) * s["cv_total"] + s["weight"] * s["interview_total"]
+    assert s["total"] <= 100 and abs(s["total"] - max(s["cv_total"], blend)) < 0.02
     assert "interview_evaluated" in detail["flags"] and detail["detail"]["requirements"][0]["status"] == cv_only
     gap_rows = [r for r in detail["detail"]["requirements"] + detail["detail"]["skills"] if r.get("interview")]
     assert gap_rows and all(r["interview"]["credit"] >= 0 for r in gap_rows)
@@ -113,3 +114,14 @@ def test_interview_access_rules(client):
     register(other, f"other-{u()}@evil.example.org")
     assert other.get(f"/api/applications/{app_id}/interview").status_code == 404  # another organization
     assert anon.get("/api/public/track/bogus.token/interview").status_code == 404
+
+
+def test_a_weak_interview_never_lowers_the_score(client):
+    anon = TestClient(app)
+    job, token, app_id = setup_application(client)
+    before = client.get(f"/api/applications/{app_id}").json()["score"]
+    run_interview(client, anon, token, app_id, ["Not really, I only know the name."] * 12)
+    iv = client.get(f"/api/applications/{app_id}/interview").json()["interview"]
+    s = iv["score"]
+    assert s["interview_total"] is not None and s["interview_total"] < s["cv_total"]  # the interview itself is poor
+    assert s["total"] >= s["cv_total"] >= before - 0.01  # and still costs the candidate nothing
