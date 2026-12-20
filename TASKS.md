@@ -14,7 +14,9 @@ AI interview v0 and answer-quality ML model v1. Report: `agents/reports/dev-2026
 - ML: `backend/app/ml/` (dataset, features, train, evaluate, inference, challenge set). `tm train-answer-model`,
   `tm eval-answer-model`. Strict synthetic test 89.1% (n=479), hand-written set 61.1%; labels are synthetic. Admin tab "ML model".
 - Tests: 183 pass. Images rebuilt one at a time (api, worker, beat, web). `scikit-learn` is the new `ml` extra.
-- NOT done: bge-m3 container (download too slow, no re-embed/recalibration yet), real Mistral key, e-mail automation.
+- E-mail automation (commit f1ae8c3): unsubscribe link/token/page + suppression list, recruiter digest, interview reminder, instant job alerts, migration `0008`, `backend/app/notifications.py`.
+- Bug found live and fixed: a weak interview could lower the total (now `max(cv_total, blend)`).
+- NOT done: bge-m3 container (download too slow, no re-embed/recalibration yet), real Mistral key.
 
 ---
 

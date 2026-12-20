@@ -38,7 +38,7 @@ export default function Unsubscribe({ params }: { params: Promise<{ token: strin
             <button className="btn-primary" disabled={busy} onClick={() => post("")}>{t("Unsubscribe")}</button>
           </>
         )}
-        <Link href="/" className="text-sm text-brand-700 hover:underline">{t("Back to TalentMatch")}</Link>
+        <div><Link href="/" className="text-sm text-brand-700 hover:underline">{t("Back to TalentMatch")}</Link></div>
       </div>
     </div>
   );

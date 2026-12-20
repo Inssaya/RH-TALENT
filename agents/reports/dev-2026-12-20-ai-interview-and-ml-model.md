@@ -87,6 +87,22 @@ candidates ("a weak or missing answer never lowers it"). The total is now `max(c
 Also fixed: question numbers were shifted by one in the UI. Verified live on a demo application: invite -> candidate
 consent page -> answers autosaved -> evaluation by the worker (real LLM + ML opinion) -> recruiter panel.
 
+## E-mail automation (step 5, commit f1ae8c3)
+- **Unsubscribe first.** Every optional e-mail goes through `notifications.send_optional`: skips unsubscribed addresses, never
+  sends the same (kind, key) twice (`email_log`, unique), adds an unsubscribe link and `List-Unsubscribe` headers. The link
+  is a signed, non-expiring token (`/unsubscribe/<token>`); one click stops digests, reminders and alerts for that address and
+  switches the candidate's alerts off. "Undo" is offered. The suppression list survives account erasure on purpose.
+  Verification, security and decision e-mails are transactional and are NOT affected.
+- **Recruiter digest** (daily 07:00 UTC): new applications in 24 h per job + finished AI interviews; nothing is sent when
+  there is nothing new; one per recruiter per day.
+- **Interview reminder** (daily 09:00 UTC): once, when the invitation expires within 48 h; skipped if unsubscribed.
+- **Instant job alerts**: when a job is published for the first time, candidates who ticked the new separate checkbox
+  ("e-mail me right away...") and match (score >= 60, no failed knockout; max 100 mails per job) get one mail. The weekly
+  alert is unchanged but is now idempotent per ISO week and has the unsubscribe link.
+- Tests: 7 new (token tamper, endpoints, suppression, idempotency, digest, reminder, instant alerts); full suite 190 pass.
+  Migration `0008` applied live. Not sent anywhere real: SMTP is not configured here, mail only goes to the dev outbox.
+- Not done: external (scraped) jobs are not in the instant alerts, and there is no per-type preference page (one switch).
+
 ## Still open
 1. bge-m3 container build/start, `tm reembed`, `tm calibrate-embeddings`, set `EMBEDDINGS_PROVIDER=bge-m3` + new `SEM_*`,
    then retrain the model. Needs hours of download.
