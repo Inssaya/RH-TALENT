@@ -29,6 +29,7 @@ from .models import (
     ConsentRecord,
     DataSubjectRequest,
     Document,
+    EmailLog,
     Feedback,
     Job,
     JobAlert,
@@ -526,6 +527,7 @@ def erase_user(db: Session, user: User) -> dict:
         report["files"] += _delete_document(db, doc_id)
         report["profile"] = 1
     db.execute(delete(JobAlert).where(JobAlert.user_id == user.id))
+    db.execute(delete(EmailLog).where(EmailLog.recipient == user.email.lower()))  # the opt-out list is kept on purpose
     db.execute(delete(ConsentRecord).where(ConsentRecord.user_id == user.id))
     db.delete(user)
     db.flush()

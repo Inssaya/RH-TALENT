@@ -13,6 +13,8 @@ celery.conf.update(
     task_default_queue="scoring", timezone="UTC", broker_connection_retry_on_startup=True,
     task_routes={"app.tasks.alerts": {"queue": "low"}, "app.tasks.rescore": {"queue": "low"},
                  "app.tasks.stale_application_nudges": {"queue": "low"},
+                 "app.tasks.recruiter_digest": {"queue": "low"}, "app.tasks.interview_reminders": {"queue": "low"},
+                 "app.tasks.instant_alerts": {"queue": "low"},
                  "app.tasks.pull_external_jobs": {"queue": "low"},
                  "app.tasks.scrape_site": {"queue": "low"}},
     beat_schedule={
@@ -21,6 +23,8 @@ celery.conf.update(
         "job-alerts": {"task": "app.tasks.alerts", "schedule": crontab(day_of_week=1, hour=7, minute=40)},
         "stale-application-nudges": {"task": "app.tasks.stale_application_nudges",
                                      "schedule": crontab(hour=8, minute=0)},
+        "recruiter-digest": {"task": "app.tasks.recruiter_digest", "schedule": crontab(hour=7, minute=0)},
+        "interview-reminders": {"task": "app.tasks.interview_reminders", "schedule": crontab(hour=9, minute=0)},
         "pull-external-jobs": {"task": "app.tasks.pull_external_jobs", "schedule": crontab(hour=4, minute=0)},
         # One task per site, spread out so the two crawls never overlap. Each run is capped by
         # scrape_max_new_per_run / scrape_time_budget_s and by the hard time_limit below.
@@ -92,6 +96,26 @@ def retention():
 def alerts():
     from .matching import send_job_alerts
     return _run(send_job_alerts)
+
+
+@celery.task(name="app.tasks.recruiter_digest")
+def recruiter_digest():
+    from .notifications import send_recruiter_digests
+    return _run(send_recruiter_digests)
+
+
+@celery.task(name="app.tasks.interview_reminders")
+def interview_reminders():
+    from .notifications import send_interview_reminders
+    return _run(send_interview_reminders)
+
+
+@celery.task(name="app.tasks.instant_alerts", autoretry_for=(Exception,), retry_backoff=True, max_retries=2)
+def instant_alerts(job_id: str):
+    import uuid
+
+    from .notifications import send_instant_job_alerts
+    return _run(send_instant_job_alerts, uuid.UUID(job_id))
 
 
 @celery.task(name="app.tasks.stale_application_nudges")

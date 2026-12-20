@@ -15,7 +15,18 @@ from ..ai.extraction import extract_profile, profile_text
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user_optional
-from ..models import Applicant, Application, ExternalJob, Job, JobVersion, Organization, User, now
+from ..models import (
+    Applicant,
+    Application,
+    EmailSuppression,
+    ExternalJob,
+    Job,
+    JobAlert,
+    JobVersion,
+    Organization,
+    User,
+    now,
+)
 from ..ratelimit import client_ip, hit, limiter
 from ..services import (
     FINAL,
@@ -471,3 +482,48 @@ def erase(token: str, db: Session = Depends(get_db)):
     req.status, req.completed_at, req.report = "done", now(), report
     audit.log(db, "gdpr.erasure_done", actor_label="candidate", resource=f"dsr:{req.id}", payload=report)
     return {"ok": True, "report": report}
+
+
+# ------------------------------------------------------------------ unsubscribe (optional e-mail only)
+def _unsub_email(token: str) -> str:
+    from ..security import read_unsub_token
+    email = read_unsub_token(token)
+    if email is None:
+        raise HTTPException(404, "This link is invalid")
+    return email
+
+
+def _mask(email: str) -> str:
+    name, _, domain = email.partition("@")
+    return f"{name[:1]}{'*' * max(1, len(name) - 1)}@{domain}"
+
+
+@router.get("/unsubscribe/{token}")
+def unsubscribe_get(token: str, db: Session = Depends(get_db)):
+    email = _unsub_email(token)
+    return {"email": _mask(email), "unsubscribed": db.scalar(select(EmailSuppression.id).where(EmailSuppression.email == email)) is not None}
+
+
+@router.post("/unsubscribe/{token}")
+def unsubscribe_post(token: str, db: Session = Depends(get_db)):
+    """Stops every optional e-mail to this address (digests, reminders, alerts). Verification, security and decision
+    e-mails about an application are still sent. Idempotent."""
+    email = _unsub_email(token)
+    if db.scalar(select(EmailSuppression.id).where(EmailSuppression.email == email)) is None:
+        db.add(EmailSuppression(email=email))
+    for user in db.scalars(select(User).where(func.lower(User.email) == email)):
+        alert = db.scalar(select(JobAlert).where(JobAlert.user_id == user.id))
+        if alert and alert.enabled:
+            alert.enabled = alert.instant = False
+            record_consent(db, "alerts", False, user_id=user.id)
+    return {"email": _mask(email), "unsubscribed": True}
+
+
+@router.post("/unsubscribe/{token}/resubscribe")
+def unsubscribe_undo(token: str, db: Session = Depends(get_db)):
+    """Undo by mistake. Job alerts stay off until the candidate turns them on again in their profile."""
+    email = _unsub_email(token)
+    row = db.scalar(select(EmailSuppression).where(EmailSuppression.email == email))
+    if row:
+        db.delete(row)
+    return {"email": _mask(email), "unsubscribed": False}

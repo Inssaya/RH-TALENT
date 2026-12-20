@@ -187,10 +187,16 @@ def publish(job_id: str, request: Request, ctx: OrgContext = Depends(org_context
         raise HTTPException(422, {"message": "The job post is incomplete", "quality": report})
     if job.status == "suspended":
         raise HTTPException(403, "This job was suspended by moderation")
+    first_time = job.published_at is None
     job.status, job.published_at = "published", job.published_at or now()
     audit.log(db, "job.published", actor=ctx.user, resource=f"job:{job.id}", organization_id=ctx.org.id,
               ip=client_ip(request))
-    return job_out(job, v.draft)
+    out = job_out(job, v.draft)
+    if first_time:  # instant alerts: only for the first publication, to candidates who opted in
+        from ..tasks import enqueue, instant_alerts
+        db.commit()  # the worker must see the published job
+        enqueue(instant_alerts, str(job.id))
+    return out
 
 
 @router.post("/jobs/{job_id}/close")

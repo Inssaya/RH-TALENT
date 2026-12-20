@@ -4,7 +4,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import emailer
+from . import notifications
 from .ai.extraction import profile_text
 from .ai.scoring import DEFAULT_WEIGHTS, compute_score
 from .config import get_settings
@@ -69,7 +69,9 @@ def send_job_alerts(db: Session) -> int:
             continue
         base = get_settings().public_url
         lines = "\n".join(f"- {r['job'].title} ({r['job'].city or 'remote'}) : {base}/jobs/{r['job'].slug}" for r in recs)
-        emailer.send(user.email, "TalentMatch : nouvelles offres pour vous / new jobs for you", lines)
+        # one weekly mail per user and ISO week: a retried task cannot send it twice; unsubscribed addresses are skipped
+        if notifications.send_optional(db, user.email, "TalentMatch : nouvelles offres pour vous / new jobs for you", lines,
+                                       "weekly_alert", f"{user.id}:{now().strftime('%G-W%V')}", "fr" if user.locale == "fr" else "en"):
+            sent += 1
         alert.last_sent_at = now()
-        sent += 1
     return sent

@@ -48,10 +48,11 @@ def _profile(db: Session, user: User) -> CandidateProfile | None:
 def profile_out(p: CandidateProfile | None, db: Session, user: User) -> dict:
     alert = db.scalar(select(JobAlert).where(JobAlert.user_id == user.id))
     if not p:
-        return {"exists": False, "alerts": bool(alert and alert.enabled)}
+        return {"exists": False, "alerts": bool(alert and alert.enabled), "alerts_instant": bool(alert and alert.enabled and alert.instant)}
     return {"exists": True, "data": p.data, "visible_to_recruiters": p.visible_to_recruiters,
             "validated": p.validated_at is not None, "has_cv": p.document_id is not None,
-            "alerts": bool(alert and alert.enabled), "updated_at": p.updated_at.isoformat()}
+            "alerts": bool(alert and alert.enabled), "alerts_instant": bool(alert and alert.enabled and alert.instant),
+            "updated_at": p.updated_at.isoformat()}
 
 
 @router.get("/profile")
@@ -91,6 +92,7 @@ class ProfileIn(BaseModel):
     skills: list[str] = []
     visible_to_recruiters: bool = False
     alerts: bool = False
+    alerts_instant: bool = False
 
 
 @router.put("/profile")
@@ -120,12 +122,16 @@ def update_profile(body: ProfileIn, user: User = Depends(candidate), db: Session
         record_consent(db, "talent_pool", body.visible_to_recruiters, user_id=user.id)
         p.visible_to_recruiters = body.visible_to_recruiters
     alert = db.scalar(select(JobAlert).where(JobAlert.user_id == user.id))
+    instant = body.alerts and body.alerts_instant
     if body.alerts != bool(alert and alert.enabled):
         record_consent(db, "alerts", body.alerts, user_id=user.id)
         if alert:
             alert.enabled = body.alerts
         else:
             db.add(JobAlert(user_id=user.id, enabled=body.alerts))
+    alert = db.scalar(select(JobAlert).where(JobAlert.user_id == user.id))
+    if alert:
+        alert.instant = instant
     db.flush()
     return profile_out(p, db, user)
 

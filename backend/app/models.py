@@ -369,7 +369,29 @@ class JobAlert(Base):
     id: Mapped[uuid.UUID] = pk()
     user_id: Mapped[uuid.UUID] = fk("users.id", unique=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    instant: Mapped[bool] = mapped_column(Boolean, default=False)  # also e-mail right when a matching job is published
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EmailSuppression(Base):
+    """Addresses that opted out of optional e-mail (digests, reminders, alerts). Kept after account erasure on purpose:
+    forgetting the opt-out would mean e-mailing someone who said stop. Transactional mail is not affected."""
+    __tablename__ = "email_suppressions"
+    id: Mapped[uuid.UUID] = pk()
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    reason: Mapped[str] = mapped_column(String(30), default="unsubscribe")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EmailLog(Base):
+    """One row per optional e-mail sent; (kind, key) is unique so a retried task can never send the same mail twice."""
+    __tablename__ = "email_log"
+    __table_args__ = (UniqueConstraint("kind", "key"),)
+    id: Mapped[uuid.UUID] = pk()
+    kind: Mapped[str] = mapped_column(String(40))
+    key: Mapped[str] = mapped_column(String(200))
+    recipient: Mapped[str] = mapped_column(String(320), index=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Interview(Base):
@@ -382,6 +404,7 @@ class Interview(Base):
     language: Mapped[str] = mapped_column(String(5), default="en")  # en | fr
     invited_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="SET NULL", nullable=True)
     consent_interview: Mapped[bool] = mapped_column(Boolean, default=False)
+    reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consent_training: Mapped[bool] = mapped_column(Boolean, default=False)  # may the answers be reused to improve the tool
     question_source: Mapped[str] = mapped_column(String(10), default="template")  # llm | template
     model_id: Mapped[str] = mapped_column(String(80), default="")

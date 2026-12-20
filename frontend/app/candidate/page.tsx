@@ -115,7 +115,7 @@ export default function Candidate() {
               run(() => api("/candidate/profile", { method: "PUT", json: {
                 title: f.get("title"), summary: f.get("summary"), location: f.get("location"),
                 skills: String(f.get("skills")).split(",").map((s) => s.trim()).filter(Boolean),
-                visible_to_recruiters: !!f.get("visible"), alerts: !!f.get("alerts") } }), "Profile saved.");
+                visible_to_recruiters: !!f.get("visible"), alerts: !!f.get("alerts"), alerts_instant: !!f.get("alerts_instant") } }), "Profile saved.");
             }}>
               {!profile.validated && <Alert kind="info">{t("This profile was extracted automatically from your CV. Correct it if needed, then save.")}</Alert>}
               <div><label className="label" htmlFor="title">{t("Title")}</label><input id="title" name="title" className="input" defaultValue={d.title} /></div>
@@ -129,6 +129,8 @@ export default function Candidate() {
                 <span>{t("Let recruiters find my profile and invite me to apply (optional, you can change this at any time).")}</span></label>
               <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="alerts" defaultChecked={profile.alerts} disabled={!user.email_verified} className="mt-1" />
                 <span>{t("Send me a weekly e-mail with new matching jobs.")}</span></label>
+              <label className="flex items-start gap-2 ps-6 text-sm"><input type="checkbox" name="alerts_instant" defaultChecked={profile.alerts_instant} disabled={!user.email_verified} className="mt-1" />
+                <span>{t("Also e-mail me right away when a job that matches my profile well is published. Every optional e-mail has an unsubscribe link.")}</span></label>
               <button className="btn-primary" disabled={busy}>{t("Save and validate")}</button>
             </form>
           )}

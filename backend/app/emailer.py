@@ -9,15 +9,17 @@ log = logging.getLogger("tm.mail")
 outbox: list[dict] = []  # filled in test and development mode
 
 
-def send(to: str, subject: str, body: str) -> None:
+def send(to: str, subject: str, body: str, headers: dict[str, str] | None = None) -> None:
     s = get_settings()
     if not s.smtp_host:
-        outbox.append({"to": to, "subject": subject, "body": body})
+        outbox.append({"to": to, "subject": subject, "body": body, "headers": headers or {}})
         del outbox[:-200]
         log.info("MAIL to=%s subject=%s\n%s", to, subject, body)
         return
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = s.mail_from, to, subject
+    for k, v in (headers or {}).items():
+        msg[k] = v
     msg.set_content(body)
     try:
         with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=20) as smtp:

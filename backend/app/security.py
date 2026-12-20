@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import secrets
@@ -83,3 +84,24 @@ def read_verify_token(token: str, email_of) -> str | None:
     if not email or not hmac.compare_digest(sig, _verify_sig(uid, email, exp)):
         return None
     return uid
+
+
+def _unsub_sig(email: str) -> str:
+    key = get_settings().secret_key.encode()
+    return hmac.new(key, f"unsubscribe:{email}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def make_unsub_token(email: str) -> str:
+    """Signed unsubscribe token "<base64url e-mail>.<HMAC>". It never expires (an old e-mail's link must keep working)
+    and stores nothing; it can only be used to opt that one address out."""
+    email = email.strip().lower()
+    return f"{base64.urlsafe_b64encode(email.encode()).decode().rstrip('=')}.{_unsub_sig(email)}"
+
+
+def read_unsub_token(token: str) -> str | None:
+    try:
+        raw, sig = token.split(".", 1)
+        email = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode()
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return email if "@" in email and hmac.compare_digest(sig, _unsub_sig(email)) else None
