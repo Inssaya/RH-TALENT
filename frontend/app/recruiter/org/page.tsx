@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useApp } from "@/components/Providers";
 import { Alert, Spinner, useGuard } from "@/components/ui";
+import { PageHeader } from "@/components/layout";
 
 export default function Org() {
   const { t, refresh } = useApp();
@@ -20,7 +21,7 @@ export default function Org() {
   };
   return (
     <div className="space-y-5">
-      <h1 className="h1">{t("Organization")}</h1>
+      <PageHeader title={t("Organization")} subtitle={t("Your company profile as candidates see it, and the people who can recruit with you.")} />
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       <div className="grid gap-5 lg:grid-cols-2">
         <form className="card space-y-3" onSubmit={(e) => { e.preventDefault(); run(() => api("/org", { method: "PUT", json: Object.fromEntries(new FormData(e.currentTarget)) }), "Saved."); }}>

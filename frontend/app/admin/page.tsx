@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useApp } from "@/components/Providers";
 import { Alert, Spinner, StatusChip, useGuard } from "@/components/ui";
+import { PageHeader } from "@/components/layout";
 
 type Tab = "overview" | "organizations" | "jobs" | "requests" | "audit" | "ai" | "sources" | "ml";
 
@@ -24,7 +25,7 @@ export default function Admin() {
   const date = (s: string) => new Date(s).toLocaleString(locale);
   return (
     <div className="space-y-5">
-      <h1 className="h1">{t("Administration")}</h1>
+      <PageHeader title={t("Administration")} subtitle={t("Moderation, data requests, audit, AI supervision and data sources.")} />
       <div className="flex flex-wrap gap-2 border-b border-slate-200" role="tablist">
         {tabs.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
           className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === k ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500"}`}>{t(label)}</button>)}

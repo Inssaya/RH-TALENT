@@ -3,20 +3,12 @@ import Link from "next/link";
 import { useApp } from "@/components/Providers";
 import { useCandidate } from "@/components/CandidateContext";
 import JobCard from "@/components/JobCard";
+import { EmptyState, PageHeader, Section, Stat } from "@/components/layout";
 import { Bar, STATUS_LABEL } from "@/components/ui";
 
 // Candidate-facing status buckets (see backend services.candidate_status), in the order they appear
 // in the breakdown below. "accepted"/"rejected" above are just the retained/not_retained counts.
 const STATUS_ORDER = ["in_review", "interview", "retained", "not_retained", "withdrawn"];
-
-function StatCard({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-center">
-      <div className="text-2xl font-semibold tabular-nums text-slate-900">{value}</div>
-      <div className="text-xs text-slate-600">{label}</div>
-    </div>
-  );
-}
 
 // Zero-dependency inline SVG sparkline for the month-over-month trend (no charting library).
 function Sparkline({ data }: { data: { month: string; count: number }[] }) {
@@ -33,29 +25,32 @@ function Sparkline({ data }: { data: { month: string; count: number }[] }) {
 }
 
 export default function CandidateOverview() {
-  const { t } = useApp();
+  const { t, user } = useApp();
   const { profile, stats, recs } = useCandidate();
+  const first = (user?.full_name || "").split(" ")[0];
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
+      <PageHeader title={first ? t("Welcome back, {name}", { name: first }) : t("Overview")}
+                  subtitle={t("Your applications, your activity and the jobs that fit your profile.")}
+                  actions={<Link href="/jobs" className="btn-primary">{t("Find jobs")}</Link>} />
       {!profile.exists && (
-        <section className="card flex flex-wrap items-center justify-between gap-3">
+        <div className="card flex flex-wrap items-center justify-between gap-4 border-brand-100 bg-brand-50/60">
           <div><h2 className="h2">{t("Start with your CV")}</h2>
-            <p className="muted">{t("Upload your CV to build your profile and get job recommendations.")}</p></div>
+            <p className="muted mt-0.5">{t("Upload your CV to build your profile and get job recommendations.")}</p></div>
           <Link href="/candidate/profile" className="btn-primary">{t("Upload my CV")}</Link>
-        </section>
+        </div>
       )}
       {stats && (
-        <section className="card space-y-4">
-          <h2 className="h2">{t("My activity")}</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <StatCard label={t("Total applications")} value={stats.total} />
-            <StatCard label={t("This month")} value={stats.this_month} />
-            <StatCard label={t("Accepted")} value={stats.accepted} />
-            <StatCard label={t("Rejected")} value={stats.rejected} />
+        <Section title={t("My activity")}>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat label={t("Total applications")} value={stats.total} />
+            <Stat label={t("This month")} value={stats.this_month} />
+            <Stat label={t("Selected")} value={stats.accepted} />
+            <Stat label={t("Not selected")} value={stats.rejected} />
           </div>
           {stats.total > 0 && (
-            <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-center">
-              <div className="space-y-1.5">
+            <div className="card grid gap-6 sm:grid-cols-[1fr_auto] sm:items-center">
+              <div className="space-y-2">
                 {STATUS_ORDER.filter((k) => stats.by_status[k]).map((k) => (
                   <Bar key={k} label={t(STATUS_LABEL[k] || k)} value={(stats.by_status[k] || 0) / stats.total}
                        display={String(stats.by_status[k] || 0)} />
@@ -67,21 +62,16 @@ export default function CandidateOverview() {
               </div>
             </div>
           )}
-        </section>
+        </Section>
       )}
-      <section className="space-y-3">
-        <div className="flex items-end justify-between">
-          <h2 className="h2">{t("For you")}</h2>
-          <span className="flex gap-4 text-sm font-medium">
-            <Link href="/external-jobs" className="text-slate-500 underline">{t("External jobs")}</Link>
-            <Link href="/jobs" className="text-brand-700 hover:underline">{t("See all jobs")} →</Link>
-          </span>
-        </div>
-        <p className="muted">{t("Sorted by relevance to your profile. No job is hidden: the full list is one click away.")}</p>
-        {!profile.exists ? <div className="card muted">{t("Upload your CV to get recommendations.")}</div>
-          : recs.length === 0 ? <div className="card muted">{t("No recommendation yet. Check back when new jobs are published.")}</div>
-          : <div className="grid gap-3 sm:grid-cols-2">{recs.map((j) => <JobCard key={j.slug} job={j} t={t} />)}</div>}
-      </section>
+      <Section title={t("Recommended for you")}
+               description={t("Sorted by relevance to your profile. No job is hidden: the full list is one click away.")}
+               actions={<Link href="/jobs" className="link text-sm">{t("See all jobs")} →</Link>}>
+        {!profile.exists ? <EmptyState title={t("No recommendations yet")} body={t("Upload your CV to get recommendations.")}
+                                       action={<Link href="/candidate/profile" className="btn-secondary">{t("Upload my CV")}</Link>} />
+          : recs.length === 0 ? <EmptyState title={t("No recommendation yet")} body={t("Check back when new jobs are published.")} />
+          : <div className="grid gap-3 md:grid-cols-2">{recs.map((j) => <JobCard key={j.slug} job={j} t={t} />)}</div>}
+      </Section>
     </div>
   );
 }

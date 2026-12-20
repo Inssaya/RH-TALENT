@@ -24,7 +24,7 @@ export default async function Company({ params }: { params: Promise<{ slug: stri
   const facts = [org.sector, [org.city, org.country].filter(Boolean).join(", "), org.size].filter(Boolean);
   return (
     <div className="space-y-6">
-      <p className="text-sm"><Link className="text-slate-500 underline" href="/companies">← {t("All companies")}</Link></p>
+      <Link className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-ink" href="/companies">← {t("All companies")}</Link>
       <section className="card space-y-2">
         <h1 className="h1">
           {org.name}
@@ -38,7 +38,7 @@ export default async function Company({ params }: { params: Promise<{ slug: stri
       </section>
       <section className="space-y-3">
         <h2 className="h2">{t("Open jobs")} ({org.jobs.length})</h2>
-        {org.jobs.length === 0 ? <div className="card muted">{t("This company has no open job right now.")}</div>
+        {org.jobs.length === 0 ? <div className="card text-sm text-slate-500">{t("This company has no open job right now.")}</div>
           : <div className="grid gap-3 sm:grid-cols-2">{org.jobs.map((j) => <JobCard key={j.slug} job={j} t={t} />)}</div>}
       </section>
     </div>

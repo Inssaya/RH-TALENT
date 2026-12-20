@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useApp } from "@/components/Providers";
 import { ScoreBadge, Spinner, STATUS_LABEL, StatusChip, useGuard } from "@/components/ui";
 import { Job } from "@/lib/types";
+import { EmptyState, PageHeader } from "@/components/layout";
 
 type Row = {
   id: string; name: string; title: string; job_id: string; job_title: string; status: string; score: number | null;
@@ -36,9 +37,9 @@ export default function Applications() {
   const set = (k: string, v: string) => { setPage(1); setF({ ...f, [k]: v }); };
 
   return (
-    <div className="space-y-6">
-      <div><h1 className="h1">{t("Applications")}</h1><p className="muted">{t("Every application to your jobs, in one place.")}</p></div>
-      <form className="card grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]" role="search" onSubmit={(e) => e.preventDefault()}>
+    <div>
+      <PageHeader title={t("Applications")} subtitle={t("Every application to your jobs, in one place. Open one to see its explanation and decide.")} />
+      <form className="card mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]" role="search" onSubmit={(e) => e.preventDefault()}>
         <div><label className="label" htmlFor="q">{t("Search")}</label>
           <input id="q" className="input" value={f.q} onChange={(e) => set("q", e.target.value)} placeholder={t("Name, headline or job")} /></div>
         <div><label className="label" htmlFor="job">{t("Job")}</label>
@@ -58,26 +59,26 @@ export default function Applications() {
         <>
           <p className="muted">{t("{n} application(s)", { n: data.total })}</p>
           {data.items.length === 0 ? (
-            <div className="card muted">{data.total === 0 && !Object.values(f).some((v, i) => v && i < 4)
-              ? t("No application yet. They appear here as soon as candidates apply to your published jobs.")
-              : t("No application matches these filters.")}</div>
+            <div>{data.total === 0 && !Object.values(f).some((v, i) => v && i < 4)
+              ? <EmptyState title={t("No application yet")} body={t("They appear here as soon as candidates apply to your published jobs.")} />
+              : <EmptyState title={t("No application matches these filters.")} />}</div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <div className="card-flat overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-slate-600"><tr>
-                  <th className="px-4 py-2 text-start font-medium">{t("Candidate")}</th><th className="px-4 py-2 text-start font-medium">{t("Job")}</th>
-                  <th className="px-4 py-2 text-start font-medium">{t("Score")}</th><th className="px-4 py-2 text-start font-medium">{t("Status")}</th>
-                  <th className="px-4 py-2 text-start font-medium">{t("AI interview")}</th><th className="px-4 py-2 text-start font-medium">{t("Applied")}</th></tr></thead>
+                <thead className="border-b border-slate-200 bg-slate-50/70"><tr>
+                  <th className="th">{t("Candidate")}</th><th className="th">{t("Job")}</th>
+                  <th className="th">{t("Score")}</th><th className="th">{t("Status")}</th>
+                  <th className="th">{t("AI interview")}</th><th className="th">{t("Applied")}</th></tr></thead>
                 <tbody>{data.items.map((r) => (
-                  <tr key={r.id} className="border-t border-slate-100">
-                    <td className="px-4 py-3"><Link href={`/recruiter/applications/${r.id}`} className="font-medium text-brand-700 hover:underline">{r.name}</Link>
+                  <tr key={r.id} className="border-t border-slate-100 hover:bg-slate-50/60">
+                    <td className="td"><Link href={`/recruiter/applications/${r.id}`} className="font-medium text-brand-700 hover:underline">{r.name}</Link>
                       <div className="muted">{r.title || "—"}</div></td>
-                    <td className="px-4 py-3"><Link href={`/recruiter/jobs/${r.job_id}`} className="hover:underline">{r.job_title}</Link></td>
-                    <td className="px-4 py-3">{r.processing === "scored" ? <ScoreBadge score={r.score} /> : <span className="chip">{t("Processing")}</span>}
+                    <td className="td"><Link href={`/recruiter/jobs/${r.job_id}`} className="hover:underline">{r.job_title}</Link></td>
+                    <td className="td">{r.processing === "scored" ? <ScoreBadge score={r.score} /> : <span className="chip">{t("Processing")}</span>}
                       {r.knockout_failed && <div className="text-xs text-red-700">{t("Missing a must-have")}</div>}</td>
-                    <td className="px-4 py-3"><StatusChip status={r.status} />{r.human_review_requested && <div className="text-xs text-amber-800">{t("Asked for a human review")}</div>}</td>
-                    <td className="px-4 py-3 text-slate-600">{r.interview ? t(INTERVIEWS.find(([k]) => k === r.interview)?.[1] || r.interview) : "—"}</td>
-                    <td className="px-4 py-3 text-slate-500">{new Date(r.submitted_at).toLocaleDateString(locale)}</td>
+                    <td className="td"><StatusChip status={r.status} />{r.human_review_requested && <div className="text-xs text-amber-800">{t("Asked for a human review")}</div>}</td>
+                    <td className="td text-slate-600">{r.interview ? t(INTERVIEWS.find(([k]) => k === r.interview)?.[1] || r.interview) : "—"}</td>
+                    <td className="td text-slate-500">{new Date(r.submitted_at).toLocaleDateString(locale)}</td>
                   </tr>))}</tbody>
               </table>
             </div>

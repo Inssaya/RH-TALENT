@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useApp } from "@/components/Providers";
 import { Alert, Spinner } from "@/components/ui";
+import { PageHeader } from "@/components/layout";
 
 export default function Account() {
   const { t, user } = useApp();
@@ -22,9 +23,8 @@ export default function Account() {
     } catch (err) { setMsg({ kind: "error", text: t(String((err as ApiError).detail)) }); }
   };
   return (
-    <div className="mx-auto max-w-md space-y-5">
-      <h1 className="h1">{t("My account")}</h1>
-      <p className="muted">{user.full_name} · {user.email}</p>
+    <div className="max-w-xl space-y-5">
+      <PageHeader title={t("Account")} subtitle={`${user.full_name} · ${user.email}`} />
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       <form onSubmit={submit} className="card space-y-3">
         <h2 className="h2">{t("Change my password")}</h2>

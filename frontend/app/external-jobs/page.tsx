@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import JobCard, { PublicJob } from "@/components/JobCard";
 import SearchBox from "@/components/SearchBox";
+import { EmptyState, PageHeader } from "@/components/layout";
 import { serverApi } from "@/lib/api";
 import { getT } from "@/lib/locale";
 
@@ -19,23 +20,25 @@ export default async function ExternalJobs({ searchParams }: { searchParams: Pro
   const filtered = !!(sp.q || sp.city);
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="h1">{t("External jobs")}</h1>
-        <p className="muted mt-1">
-          {t("Jobs we found on other websites. You apply on the original site, not on TalentMatch, and these are not scored by our AI.")}{" "}
-          <Link className="underline" href="/jobs">{t("See TalentMatch jobs")}</Link>
-        </p>
-      </div>
+      <PageHeader eyebrow={t("From other websites")} title={t("External jobs")}
+        subtitle={t("Jobs we found on other websites. You apply on the original site, not on TalentMatch, and these are not scored by our AI.")}
+        actions={<Link href="/jobs" className="btn-secondary">{t("TalentMatch jobs")}</Link>} />
       <SearchBox scope="external" />
-      <p className="muted">
-        {filtered ? t("{n} external job(s) for your search", { n: data?.total ?? 0 }) : t("{n} external job(s)", { n: data?.total ?? 0 })}
-        {filtered && <> · <Link className="underline" href="/external-jobs">{t("Clear search")}</Link></>}
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">{data?.items.map((j) => <JobCard key={j.external_url} job={j} t={t} />)}</div>
-      <div className="flex justify-between">
-        {page > 1 ? <Link className="btn-secondary" href={link(page - 1)}>← {t("Previous")}</Link> : <span />}
-        {data && data.total > page * 20 ? <Link className="btn-secondary" href={link(page + 1)}>{t("Next")} →</Link> : <span />}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-6">
+        <h2 className="h2">{filtered ? t("{n} external job(s) for your search", { n: data?.total ?? 0 }) : t("Latest external jobs")}</h2>
+        {filtered ? <Link className="link text-sm" href="/external-jobs">{t("Clear search")}</Link>
+          : <span className="text-sm text-slate-500">{t("{n} external job(s)", { n: data?.total ?? 0 })}</span>}
       </div>
+      {data && data.items.length > 0 ? (
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{data.items.map((j) => <JobCard key={j.external_url} job={j} t={t} />)}</div>
+      ) : <EmptyState title={t("No external job matches your search.")} body={t("Try other words or another city.")} />}
+      {(page > 1 || (data && data.total > page * 20)) && (
+        <nav className="flex items-center justify-between" aria-label={t("Pages")}>
+          {page > 1 ? <Link className="btn-secondary" href={link(page - 1)}>← {t("Previous")}</Link> : <span />}
+          <span className="text-sm text-slate-500">{t("Page {n}", { n: page })}</span>
+          {data && data.total > page * 20 ? <Link className="btn-secondary" href={link(page + 1)}>{t("Next")} →</Link> : <span />}
+        </nav>
+      )}
     </div>
   );
 }

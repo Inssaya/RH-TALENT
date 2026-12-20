@@ -35,7 +35,7 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
   const d = a.detail;
   return (
     <div className="space-y-5">
-      <Link href={`/recruiter/jobs/${a.job.id}`} className="text-sm text-brand-700 hover:underline">← {a.job.title}</Link>
+      <Link href={`/recruiter/jobs/${a.job.id}`} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-ink">← {a.job.title}</Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="h1">{a.name}</h1>

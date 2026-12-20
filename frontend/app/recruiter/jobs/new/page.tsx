@@ -4,6 +4,7 @@ import { api, ApiError } from "@/lib/api";
 import { useApp } from "@/components/Providers";
 import JobForm, { QualityReport } from "@/components/JobForm";
 import { Alert, Spinner, useGuard } from "@/components/ui";
+import { PageHeader } from "@/components/layout";
 import { Draft, EMPTY_DRAFT, Quality } from "@/lib/types";
 
 type Msg = { role: "assistant" | "user"; text: string };
@@ -77,8 +78,8 @@ export default function NewJob() {
   const tabs: [Channel, string][] = [["chat", "Assistant"], ["paste", "Paste a text"], ["file", "Import a file"], ["form", "Form"]];
   return (
     <div className="space-y-5">
-      <h1 className="h1">{t("New job post")}</h1>
-      <p className="muted">{t("Every channel fills the same form. Review it before publishing.")}</p>
+      <PageHeader back={{ href: "/recruiter", label: t("Job posts") }} title={t("New job post")}
+        subtitle={t("Every channel fills the same form. Review it before publishing.")} />
       <div className="flex flex-wrap gap-2" role="tablist">
         {tabs.map(([k, label]) => (
           <button key={k} role="tab" aria-selected={channel === k} className={channel === k ? "btn-primary" : "btn-secondary"} onClick={() => setChannel(k)}>{t(label)}</button>

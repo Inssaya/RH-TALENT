@@ -109,7 +109,7 @@ export default function JobDetail({ params }: { params: Promise<{ id: string }> 
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Link href="/recruiter" className="text-sm text-brand-700 hover:underline">← {t("My job posts")}</Link>
+          <Link href="/recruiter" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-ink">← {t("Job posts")}</Link>
           <h1 className="h1 mt-1">{job.title || t("Untitled")}</h1>
           <p className="muted">{[job.city, job.country].filter(Boolean).join(", ")} · v{job.version} · {t("{n} application(s)", { n: job.applications })}</p>
         </div>
