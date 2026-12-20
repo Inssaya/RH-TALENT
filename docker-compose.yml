@@ -48,10 +48,31 @@ services:
       REDIS_URL: redis://redis:6379/0
       STORAGE_DIR: /data/storage
       CLAMAV_HOST: ${CLAMAV_HOST:-}
+      EMBED_URL: http://embed:8001
       RUN_MIGRATIONS: "1"
+
+  # One shared copy of BAAI/bge-m3 (see embed/service.py). Used when EMBEDDINGS_PROVIDER=bge-m3.
+  # mem_limit keeps it inside the Docker Desktop budget (~6 GB total); the model itself needs ~2.5-3 GB.
+  embed:
+    build:
+      context: .
+      dockerfile: embed/Dockerfile
+    environment:
+      EMBED_MODEL: BAAI/bge-m3
+    volumes:
+      - hf_cache:/models
+    mem_limit: 4g
+    restart: unless-stopped
 
   worker:
     <<: *backend
+    environment:
+      ENV: production
+      DATABASE_URL: postgresql+psycopg://talentmatch:${POSTGRES_PASSWORD}@db:5432/talentmatch
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_DIR: /data/storage
+      CLAMAV_HOST: ${CLAMAV_HOST:-}
+      EMBED_URL: http://embed:8001
     command: ["celery", "-A", "app.tasks:celery", "worker", "-Q", "scoring,low", "-c", "2", "--loglevel", "INFO"]
     healthcheck:
       test: ["CMD-SHELL", "celery -A app.tasks:celery inspect ping -d celery@$$HOSTNAME || exit 1"]
@@ -98,3 +119,4 @@ volumes:
   redisdata:
   storage:
   caddy_data:
+  hf_cache:

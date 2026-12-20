@@ -4,7 +4,7 @@ import { api, ApiError } from "@/lib/api";
 import { useApp } from "@/components/Providers";
 import { Alert, Spinner, StatusChip, useGuard } from "@/components/ui";
 
-type Tab = "overview" | "organizations" | "jobs" | "requests" | "audit" | "ai";
+type Tab = "overview" | "organizations" | "jobs" | "requests" | "audit" | "ai" | "sources";
 
 export default function Admin() {
   const { t, locale } = useApp();
@@ -15,12 +15,12 @@ export default function Admin() {
   const data = loaded && loaded.tab === tab ? loaded.value : null;
   const [chain, setChain] = useState<any>(null);
   const [error, setError] = useState("");
-  const paths: Record<Tab, string> = { overview: "/admin/stats", organizations: "/admin/organizations", jobs: "/admin/jobs", requests: "/admin/requests", audit: "/admin/audit", ai: "/admin/ai" };
+  const paths: Record<Tab, string> = { overview: "/admin/stats", organizations: "/admin/organizations", jobs: "/admin/jobs", requests: "/admin/requests", audit: "/admin/audit", ai: "/admin/ai", sources: "/admin/sources" };
   const load = useCallback(() => { api(paths[tab]).then((value) => setLoaded({ tab, value })).catch((e: ApiError) => setError(String(e.detail))); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (user) load(); }, [user, load]);
   if (!user) return <Spinner />;
   const act = (fn: () => Promise<unknown>) => fn().then(load).catch((e: ApiError) => setError(String(e.detail)));
-  const tabs: [Tab, string][] = [["overview", "Overview"], ["organizations", "Organizations"], ["jobs", "Jobs"], ["requests", "GDPR requests"], ["audit", "Audit log"], ["ai", "AI supervision"]];
+  const tabs: [Tab, string][] = [["overview", "Overview"], ["organizations", "Organizations"], ["jobs", "Jobs"], ["requests", "GDPR requests"], ["audit", "Audit log"], ["ai", "AI supervision"], ["sources", "External jobs"]];
   const date = (s: string) => new Date(s).toLocaleString(locale);
   return (
     <div className="space-y-5">
@@ -77,6 +77,23 @@ export default function Admin() {
                 <ul className="mt-2 space-y-1 text-sm">{data.calls.map((c: any, i: number) => <li key={i} className="flex justify-between"><span>{c.kind} {c.degraded && <span className="chip">rules</span>}</span><span className="tabular-nums">{c.count} · {c.avg_latency_ms} ms · {c.errors} err</span></li>)}</ul></div>
               <div className="card"><h2 className="h2">{t("Flags raised")}</h2><ul className="mt-2 space-y-1 text-sm">{Object.entries(data.flags).map(([k, v]) => <li key={k} className="flex justify-between"><span>{k}</span><span>{String(v)}</span></li>)}</ul></div>
               <div className="card"><h2 className="h2">{t("Recruiter disagreements")}</h2><ul className="mt-2 space-y-1 text-sm">{Object.entries(data.feedback).length === 0 && <li className="muted">—</li>}{Object.entries(data.feedback).map(([k, v]) => <li key={k} className="flex justify-between"><span>{k}</span><span>{String(v)}</span></li>)}</ul></div>
+            </div>)}
+          {tab === "sources" && (
+            <div className="space-y-4">
+              {data.problems.length > 0
+                ? data.problems.map((r: any) => <Alert key={r.id} kind={r.status === "failed" ? "error" : "warning"}>{r.site}: {r.note}</Alert>)
+                : <Alert kind="success">{t("All scrapers ran normally on their last run.")}</Alert>}
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="card"><h2 className="h2">{t("Jobs by source")}</h2>
+                  <ul className="mt-2 space-y-1 text-sm">{Object.entries(data.stock).map(([src, st]: [string, any]) => <li key={src} className="flex justify-between"><span>{src}</span>
+                    <span className="tabular-nums">{Object.entries(st).map(([k, v]) => `${v} ${k}`).join(" · ")}</span></li>)}</ul></div>
+                <div className="card"><h2 className="h2">{t("Latest run per site")}</h2>
+                  <ul className="mt-2 space-y-2 text-sm">{data.latest.map((r: any) => <li key={r.id}><div className="flex justify-between"><span className="font-medium">{r.site}</span><span className="chip">{r.status}</span></div>
+                    <p className="muted">{date(r.started_at)} · {r.stats.urls_found} {t("listed")}, {r.stats.saved_new ?? 0} {t("new")}, {r.stats.known ?? 0} {t("already known")}, {r.stats.no_jsonld ?? 0} {t("unreadable")}</p></li>)}</ul></div>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white"><table className="w-full text-sm"><tbody>{data.runs.map((r: any) => (
+                <tr key={r.id} className="border-t border-slate-100 first:border-0"><td className="px-3 py-2 text-slate-500">{date(r.started_at)}</td><td className="px-3 py-2 font-medium">{r.site}</td>
+                  <td className="px-3 py-2"><span className="chip">{r.status}</span></td><td className="max-w-md truncate px-3 py-2 text-xs text-slate-400">{JSON.stringify(r.stats)}</td></tr>))}</tbody></table></div>
             </div>)}
         </>
       )}

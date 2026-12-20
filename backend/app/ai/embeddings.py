@@ -4,7 +4,8 @@ Providers:
 - "hash"    deterministic, dependency-free signed feature hashing, made concept-aware by
             injecting canonical skill ids as tokens (so FR/EN/AR mentions of a skill align).
             Default: works offline with zero cost.
-- "bge-m3"  BAAI/bge-m3 through sentence-transformers (install the `bge` extra).
+- "bge-m3"  BAAI/bge-m3. With EMBED_URL set (docker compose `embed` service) the API and worker call that one
+            shared copy; without it, sentence-transformers is loaded in-process (install the `bge` extra).
 - "mistral" mistral-embed through the API (padded/truncated to the configured dimension).
 """
 import hashlib
@@ -61,10 +62,49 @@ def _fit(vec: list[float], dim: int) -> list[float]:
     return (v / n).tolist() if n else v.tolist()
 
 
+def _remote(texts: list[str]) -> list[list[float]]:
+    """Ask the embedding service (embed/service.py). No fallback to another provider: hash and bge-m3 vectors
+    must never be mixed in one column, so a failure is raised and the caller retries (Celery) or reports it."""
+    import time
+
+    import httpx
+    url = get_settings().embed_url.rstrip("/")
+    last: Exception | None = None
+    for attempt in range(3):
+        try:
+            r = httpx.post(f"{url}/embed", json={"texts": texts}, timeout=120)
+            r.raise_for_status()
+            return r.json()["vectors"]
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"embedding service unavailable: {last}")
+
+
+@lru_cache(maxsize=4096)
+def _remote_one(text: str) -> tuple[float, ...]:
+    # Cached: scoring embeds each CV experience once per job (60 jobs per recommendation), the text is the same.
+    return tuple(_remote([text])[0])
+
+
+def embed_many(texts: list[str], batch: int = 16) -> list[list[float]]:
+    """Embed many texts (re-embedding, calibration). Uses the service in batches when configured."""
+    s = get_settings()
+    texts = [(t or "")[:8000] for t in texts]
+    if s.embeddings_provider == "bge-m3" and s.embed_url:
+        out: list[list[float]] = []
+        for i in range(0, len(texts), batch):
+            out += [_fit(v, s.embedding_dim) for v in _remote(texts[i:i + batch])]
+        return out
+    return [embed(t) for t in texts]
+
+
 def embed(text: str) -> list[float]:
     s = get_settings()
     text = (text or "")[:8000]
     if s.embeddings_provider == "bge-m3":
+        if s.embed_url:
+            return _fit(list(_remote_one(text)), s.embedding_dim)
         return _fit(_st_model().encode(text, normalize_embeddings=True).tolist(), s.embedding_dim)
     if s.embeddings_provider == "mistral" and s.mistral_api_key:
         import httpx

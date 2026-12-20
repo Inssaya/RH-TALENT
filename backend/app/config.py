@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     cors_origins: str = "http://localhost:3000"
     tavily_api_key: str = ""
+    # daily site scrapers (ai/scrape_runner.py)
+    scrape_max_new_per_run: int = 150  # new offers fetched per site per day: a dial for "more jobs"
+    scrape_delay_s: float = 3.0        # polite gap between two requests to the same host
+    scrape_time_budget_s: int = 1800   # a run stops starting new batches after this long
     # sessions
     session_minutes: int = 60 * 24 * 7
     cookie_secure: bool = False
@@ -42,9 +46,12 @@ class Settings(BaseSettings):
     ocr_base_url: str = ""
     ocr_api_key: str = ""
     embeddings_provider: str = "hash"  # hash | bge-m3 | mistral
+    embed_url: str = ""  # embedding service (docker compose `embed`), used when embeddings_provider = bge-m3
     embedding_dim: int = 1024
     sem_low: float = 0.05   # cosine mapped to 0 (calibrated per embeddings provider)
     sem_high: float = 0.55  # cosine mapped to 1
+    # cosine at which a CV experience counts as "relevant to the job" (scoring._relevant_months)
+    exp_relevance_cos: float = 0.6
     ai_daily_cv_cap_per_org: int = 2000
     ai_daily_chat_cap_per_org: int = 300
 

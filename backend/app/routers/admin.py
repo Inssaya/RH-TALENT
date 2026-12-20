@@ -15,11 +15,13 @@ from ..models import (
     Application,
     AuditEvent,
     DataSubjectRequest,
+    ExternalJob,
     Feedback,
     Job,
     LlmCall,
     Organization,
     Score,
+    ScrapeRun,
     User,
     now,
 )
@@ -165,6 +167,28 @@ def ai_supervision(user: User = Depends(admin), db: Session = Depends(get_db)):
             "estimated_cost_eur": round((tokens_in * 0.10 + tokens_out * 0.30) / 1e6 * 0.92, 4),
             "average_score": db.scalar(select(func.avg(Score.total))),
             "feedback": dict(fb), "flags": dict(flags)}
+
+
+@router.get("/sources")
+def sources(user: User = Depends(admin), db: Session = Depends(get_db)):
+    """External job sources: stock per source and the latest scraper runs. A 'warn' or 'failed' run means
+    the site blocked us or changed its layout (this is the alert for that, there is no e-mail yet)."""
+    stock = db.execute(select(ExternalJob.source_name, ExternalJob.status, func.count())
+                       .group_by(ExternalJob.source_name, ExternalJob.status)).all()
+    by_source: dict[str, dict[str, int]] = {}
+    for src, status, n in stock:
+        by_source.setdefault(src or "?", {})[status] = n
+    runs = db.scalars(select(ScrapeRun).order_by(ScrapeRun.started_at.desc()).limit(30)).all()
+    latest: dict[str, ScrapeRun] = {}
+    for r in runs:
+        latest.setdefault(r.site, r)
+
+    def out(r: ScrapeRun) -> dict:
+        return {"id": str(r.id), "site": r.site, "status": r.status, "started_at": r.started_at.isoformat(),
+                "finished_at": r.finished_at.isoformat() if r.finished_at else None, "stats": r.stats, "note": r.note}
+
+    return {"stock": by_source, "latest": [out(r) for r in latest.values()], "runs": [out(r) for r in runs],
+            "problems": [out(r) for r in latest.values() if r.status in ("warn", "failed")]}
 
 
 @router.get("/feedback")

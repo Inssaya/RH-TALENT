@@ -127,11 +127,28 @@ class ExternalJob(Base):
     embedding = mapped_column(Vector(EMB_DIM), nullable=True)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    status: Mapped[str] = mapped_column(String(20), default="active")
+    # Last time a crawl/search saw this posting still online. Drives expiry (fetched_at stays "first seen").
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # Hash of fold(title|company|city): the same offer published on two sites shows once.
+    content_key: Mapped[str] = mapped_column(String(40), default="", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active | expired
     __table_args__ = (
         Index("ix_external_jobs_emb", "embedding", postgresql_using="hnsw",
               postgresql_ops={"embedding": "vector_cosine_ops"}),
     )
+
+
+class ScrapeRun(Base):
+    """One run of a site scraper: what it found, so a layout change shows up as a warning in the admin panel."""
+    __tablename__ = "scrape_runs"
+    id: Mapped[uuid.UUID] = pk()
+    site: Mapped[str] = mapped_column(String(40), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="running")  # running | ok | warn | failed
+    stats: Mapped[dict] = mapped_column(JSONB, default=dict)
+    note: Mapped[str] = mapped_column(Text, default="")
+
 
 class JobVersion(Base):
     """Immutable snapshot of the job template. Scores always reference a version."""

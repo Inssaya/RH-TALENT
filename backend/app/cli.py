@@ -360,6 +360,146 @@ def scrape_stagiaires_cmd(args):
     print(f"done: {got} jobs ({new} new, {dup} duplicates)")
 
 
+def reembed(args):
+    """Recompute every stored embedding with the CURRENT provider (run after changing EMBEDDINGS_PROVIDER).
+    Vectors from two providers must never share a column, so this walks all four tables."""
+    from .ai.embeddings import embed_many
+    from .ai.extraction import profile_text
+    from .ai.scoring import job_text
+    from .config import get_settings
+    from .models import Application, CandidateProfile, ExternalJob, JobVersion
+    print(f"provider: {get_settings().embeddings_provider} (service: {get_settings().embed_url or 'in-process'})", flush=True)
+    tables = {
+        "job_versions": (JobVersion, lambda r: job_text(r.draft or {})),
+        "candidate_profiles": (CandidateProfile, lambda r: profile_text(r.data or {})),
+        "applications": (Application, lambda r: profile_text(r.profile) if r.profile else ""),
+        "external_jobs": (ExternalJob, lambda r: f"{r.title} {r.description} {' '.join(str(s) for s in r.skills or [])}"),
+    }
+    for name, (model, text_of) in tables.items():
+        if args.only and name not in args.only:
+            continue
+        done = skipped = 0
+        with session_factory()() as db:
+            ids = list(db.scalars(select(model.id)))
+            for i in range(0, len(ids), 32):
+                rows = [db.get(model, rid) for rid in ids[i:i + 32]]
+                work = [(r, text_of(r)) for r in rows]
+                skipped += sum(1 for _, t in work if not t.strip())
+                work = [(r, t) for r, t in work if t.strip()]
+                for (r, _), vec in zip(work, embed_many([t for _, t in work]), strict=True):
+                    r.embedding = vec
+                done += len(work)
+                db.commit()
+                print(f"{name}: {done}/{len(ids)}", end="\r", flush=True)
+        print(f"{name}: {done} re-embedded, {skipped} without text left unchanged")
+
+
+def calibrate_embeddings(args):
+    """Measure how well hash vs the current provider (bge-m3) separate relevant from irrelevant CV<->job pairs and
+    print the recommended SEM_LOW / SEM_HIGH / EXP_RELEVANCE_COS. Labels are proxy labels (same occupation family
+    = relevant) unless `--pairs rated.csv` (columns profile_id, job_ref, rating) is given. See ai/calibration.py."""
+    import csv
+    import random
+
+    from .ai.calibration import occupation_family, summarize, youden_threshold
+    from .ai.embeddings import _hash_embed, cosine, embed_many
+    from .ai.extraction import profile_text
+    from .ai.scoring import job_text
+    from .config import get_settings
+    from .models import CandidateProfile, ExternalJob, Job, JobVersion
+    s = get_settings()
+    rnd = random.Random(7)
+    with session_factory()() as db:
+        profiles = [(str(p.id), p.data or {}) for p in db.scalars(select(CandidateProfile))]
+        jobs = [(f"job:{v.job_id}", v.draft.get("title", ""), job_text(v.draft)) for v in db.scalars(
+            select(JobVersion).join(Job, (Job.id == JobVersion.job_id) & (JobVersion.number == Job.current_version))
+            .where(Job.status == "published"))]
+        jobs += [(f"ext:{e.id}", e.title, f"{e.title} {e.description} {' '.join(str(x) for x in e.skills or [])}")
+                 for e in db.scalars(select(ExternalJob).where(ExternalJob.status == "active").limit(400))]
+    prof = {pid: (d.get("title", ""), profile_text(d), d) for pid, d in profiles}
+    job = {ref: (title, text) for ref, title, text in jobs}
+
+    pairs: list[tuple[str, str, int]] = []  # (profile_id, job_ref, relevant 0/1)
+    if args.pairs:
+        with open(args.pairs, encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                if r["rating"].strip() and r["profile_id"] in prof and r["job_ref"] in job:
+                    pairs.append((r["profile_id"], r["job_ref"], int(int(r["rating"]) >= 1)))
+        kind = f"human ratings ({len(pairs)} pairs from {args.pairs})"
+    else:
+        pos, neg = [], []
+        for pid, (title, _, _) in prof.items():
+            fam = occupation_family(title)
+            if not fam:
+                continue
+            for ref, (jt, _) in job.items():
+                jf = occupation_family(jt)
+                if jf:
+                    (pos if jf == fam else neg).append((pid, ref, int(jf == fam)))
+        rnd.shuffle(pos), rnd.shuffle(neg)
+        pairs = pos[:args.max_pairs] + neg[:args.max_pairs]
+        kind = f"PROXY labels (same occupation family from titles); {len(pos)} relevant / {len(neg)} irrelevant pairs available"
+    if args.export_for_rating:
+        sample = rnd.sample(pairs, min(60, len(pairs)))
+        with open(args.export_for_rating, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(["profile_id", "job_ref", "cv_title", "job_title", "rating"])
+            for pid, ref, _ in sample:
+                w.writerow([pid, ref, prof[pid][0], job[ref][0], ""])
+        print(f"wrote {len(sample)} pairs to rate (rating: 0 = not relevant, 1 = relevant, 2 = strongly relevant): {args.export_for_rating}")
+    print(f"labels: {kind}")
+
+    texts = sorted({prof[p][1] for p, _, _ in pairs} | {job[r][1] for _, r, _ in pairs})
+    index = {t: i for i, t in enumerate(texts)}
+    vecs = {"hash": [_hash_embed(t, s.embedding_dim) for t in texts]}
+    if s.embeddings_provider == "bge-m3":
+        print(f"embedding {len(texts)} texts with bge-m3 ...", flush=True)
+        vecs["bge-m3"] = embed_many(texts)
+    report = {"labels": kind, "providers": {}}
+    for name, v in vecs.items():
+        cos = [(cosine(v[index[prof[p][1]]], v[index[job[r][1]]]), lab) for p, r, lab in pairs]
+        res = summarize([c for c, lab in cos if lab], [c for c, lab in cos if not lab])
+        # experience-level threshold: one CV experience vs a job, relevant when their occupation families match
+        pos_e, neg_e = [], []
+        for pid, (_, _, d) in prof.items():
+            for e in (d.get("experiences") or [])[:4]:
+                fam = occupation_family(e.get("title", ""))
+                blob = f"{e.get('title', '')} {e.get('description', '')}"
+                if not fam or not blob.strip():
+                    continue
+                for ref in rnd.sample(list(job), min(8, len(job))):
+                    jf = occupation_family(job[ref][0])
+                    if jf:
+                        (pos_e if jf == fam else neg_e).append((blob, job[ref][1]))
+        pos_e, neg_e = pos_e[:150], neg_e[:150]
+        if pos_e and neg_e:
+            ev = {"hash": lambda t: _hash_embed(t, s.embedding_dim), "bge-m3": lambda t: embed_many([t])[0]}[name]
+            cache: dict[str, list[float]] = {}
+            def emb(t, f=ev, c=cache):
+                return c.setdefault(t, f(t))
+            res["exp_relevance_cos"] = round(youden_threshold([cosine(emb(a), emb(b)) for a, b in pos_e],
+                                                              [cosine(emb(a), emb(b)) for a, b in neg_e]), 3)
+        report["providers"][name] = res
+        print(f"\n[{name}] {res}")
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=2)
+    best = report["providers"].get("bge-m3")
+    if best:
+        print("\nPut in .env for bge-m3:\n"
+              f"SEM_LOW={best['sem_low']}\nSEM_HIGH={best['sem_high']}\n"
+              f"EXP_RELEVANCE_COS={best.get('exp_relevance_cos', s.exp_relevance_cos)}")
+
+
+def scrape_run_cmd(args):
+    """Run the same daily crawl the scheduler runs, now, for one site or all of them."""
+    from .ai.scrape_runner import SITES, run_site
+    for site in (SITES if args.site == "all" else [args.site]):
+        with session_factory()() as db:
+            run = run_site(db, site, max_new=args.max_new)
+            print(f"{site}: {run.status} {run.stats} {run.note}", flush=True)
+
+
 def audit_verify(_):
     from .audit import verify_chain
     with session_factory()() as db:
@@ -419,6 +559,19 @@ def main():
     s.add_argument("--delay", type=float, default=2.0)
     s.add_argument("--out", default="/tmp/stagiaires_jobs.jsonl")
     s.set_defaults(fn=scrape_stagiaires_cmd)
+    s = sub.add_parser("reembed")
+    s.add_argument("--only", nargs="*", choices=["job_versions", "candidate_profiles", "applications", "external_jobs"])
+    s.set_defaults(fn=reembed)
+    s = sub.add_parser("calibrate-embeddings")
+    s.add_argument("--pairs", help="CSV rated by a person: profile_id, job_ref, rating (0/1/2)")
+    s.add_argument("--max-pairs", type=int, default=400)
+    s.add_argument("--export-for-rating", help="write 60 random pairs to this CSV for you/Mehdi to rate")
+    s.add_argument("--out", help="write the report as JSON")
+    s.set_defaults(fn=calibrate_embeddings)
+    s = sub.add_parser("scrape-run")
+    s.add_argument("--site", choices=["joblia", "stagiaires", "all"], default="all")
+    s.add_argument("--max-new", type=int, default=None)
+    s.set_defaults(fn=scrape_run_cmd)
     for name, fn in (("reset-2fa", reset_2fa), ("verify-email", verify_email)):
         s = sub.add_parser(name)
         s.add_argument("email")

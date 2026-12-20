@@ -91,7 +91,7 @@ def _relevant_months(draft: dict, profile: dict, job_emb) -> tuple[int, int]:
         found = set(tax.find_in_text(blob))
         linked = any(tax.satisfies(f, n) or tax.related(f, n) for f in found for n in need)
         overlap = bool(title_toks & set(tokens(e.get("title", ""))))
-        if linked or overlap or cosine(embed(blob), job_emb) >= 0.6:
+        if linked or overlap or cosine(embed(blob), job_emb) >= get_settings().exp_relevance_cos:
             ranges.append((start, end))
     from .extraction import months_union
     return months_union(ranges), months_union(total)

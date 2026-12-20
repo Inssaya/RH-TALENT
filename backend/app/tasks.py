@@ -13,7 +13,8 @@ celery.conf.update(
     task_default_queue="scoring", timezone="UTC", broker_connection_retry_on_startup=True,
     task_routes={"app.tasks.alerts": {"queue": "low"}, "app.tasks.rescore": {"queue": "low"},
                  "app.tasks.stale_application_nudges": {"queue": "low"},
-                 "app.tasks.pull_external_jobs": {"queue": "low"}},
+                 "app.tasks.pull_external_jobs": {"queue": "low"},
+                 "app.tasks.scrape_site": {"queue": "low"}},
     beat_schedule={
         "pending-rejections": {"task": "app.tasks.pending_rejections", "schedule": 60.0},
         "retention-purge": {"task": "app.tasks.retention", "schedule": crontab(hour=3, minute=17)},
@@ -21,6 +22,10 @@ celery.conf.update(
         "stale-application-nudges": {"task": "app.tasks.stale_application_nudges",
                                      "schedule": crontab(hour=8, minute=0)},
         "pull-external-jobs": {"task": "app.tasks.pull_external_jobs", "schedule": crontab(hour=4, minute=0)},
+        # One task per site, spread out so the two crawls never overlap. Each run is capped by
+        # scrape_max_new_per_run / scrape_time_budget_s and by the hard time_limit below.
+        "scrape-joblia": {"task": "app.tasks.scrape_site", "schedule": crontab(hour=4, minute=30), "args": ("joblia",)},
+        "scrape-stagiaires": {"task": "app.tasks.scrape_site", "schedule": crontab(hour=5, minute=15), "args": ("stagiaires",)},
     },
 )
 
@@ -117,6 +122,17 @@ def _pull_external_jobs(db) -> dict:
 @celery.task(name="app.tasks.pull_external_jobs")
 def pull_external_jobs():
     return _run(_pull_external_jobs)
+
+
+@celery.task(name="app.tasks.scrape_site", soft_time_limit=2400, time_limit=2700)
+def scrape_site(site: str):
+    """Daily crawl of one job site. Hard limit 45 min, well under Redis' 1 h redelivery window (acks_late)."""
+    from .ai.scrape_runner import run_site
+
+    def go(db):
+        run = run_site(db, site)
+        return {"site": site, "status": run.status, "stats": run.stats}
+    return _run(go)
 
 
 def enqueue(task, *args) -> None:

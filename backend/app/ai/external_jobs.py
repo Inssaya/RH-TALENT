@@ -9,7 +9,7 @@ next function, and ai/extraction.py for the extraction pattern this mirrors.
 import hashlib
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx  # Same HTTP library already used everywhere else in this backend (ai/llm.py,
               # ai/parsing.py's Mistral OCR call) -- using the same one everywhere means
@@ -204,10 +204,16 @@ def save_external_job(db: Session, extracted: dict | None) -> ExternalJob | None
     existing = db.scalar(select(ExternalJob).where(ExternalJob.dedup_key == dedup_key))
     if existing:
         # Same posting seen again: just re-affirm it's still live, never insert a duplicate.
-        existing.fetched_at = now()
-        if existing.posted_at is None and posted_at:
-            existing.posted_at = posted_at
+        _reaffirm(existing, posted_at)
         return existing
+
+    ckey = content_key(title, company_name, extracted.get("city"))
+    if ckey:  # the same offer already saved from another site in the last 14 days
+        twin = db.scalar(select(ExternalJob).where(
+            ExternalJob.content_key == ckey, ExternalJob.last_seen_at >= now() - timedelta(days=14)))
+        if twin:
+            _reaffirm(twin, posted_at)
+            return twin
 
     description = (extracted.get("description") or "").strip()
     skills = extracted.get("skills") or []
@@ -238,10 +244,62 @@ def save_external_job(db: Session, extracted: dict | None) -> ExternalJob | None
         source_name=source_name,
         source_url=url,
         dedup_key=dedup_key,
+        content_key=ckey,
         embedding=embedding,
         posted_at=posted_at,
+        last_seen_at=now(),
         status="active",
     )
     db.add(obj)
     db.flush()
     return obj
+
+
+def save_skipped(db: Session, url: str) -> None:
+    """Remember a page that is not a job offer (news post, spontaneous-application call) so the daily crawl does not
+    fetch it again. Hidden everywhere (status "skipped"); never revived by a re-sighting."""
+    url = clean_url(url)
+    key = url_dedup_key(url)
+    if db.scalar(select(ExternalJob.id).where(ExternalJob.dedup_key == key)):
+        return
+    slug_text = urllib.parse.urlparse(url).path.rstrip("/").rsplit("/", 1)[-1].replace("-", " ")[:150] or "page"
+    db.add(ExternalJob(slug=unique_slug(db, ExternalJob, slug_text), title=slug_text, source_name=urllib.parse.urlparse(url).netloc,
+                       source_url=url, dedup_key=key, status="skipped", last_seen_at=now()))
+    db.flush()
+
+
+def _reaffirm(job: ExternalJob, posted_at: datetime | None) -> None:
+    """The posting was seen again today: it is still online."""
+    job.last_seen_at = now()
+    job.status = "active"
+    if job.posted_at is None:
+        if posted_at:
+            job.posted_at = posted_at
+        else:
+            job.fetched_at = now()  # no real posted date: the last sighting is the best recency we have
+
+
+def content_key(title: str | None, company: str | None, city: str | None) -> str:
+    """Cross-site duplicate key: fold(title|company|city). Empty when the title is missing (never merge blindly)."""
+    t = " ".join(fold(title or "").split())
+    if not t:
+        return ""
+    parts = [t, " ".join(fold(company or "").split()), " ".join(fold(city or "").split())]
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()
+
+
+# Sites we crawl in full every day: a posting missing from their listing for 30 days is gone.
+# Web-search finds (Tavily) are only re-seen when a query happens to return them again, so they get the same
+# 60-day window the public listing already uses for recency.
+SCRAPED_SOURCES = ("joblia.ma", "stagiaires.ma")
+
+
+def expire_stale_external_jobs(db: Session, scraped_days: int = 30, other_days: int = 60) -> int:
+    """Mark active external jobs not seen recently as expired (they stay in the table, hidden from the listing)."""
+    from sqlalchemy import and_, or_, update
+    stale = or_(
+        and_(ExternalJob.source_name.in_(SCRAPED_SOURCES), ExternalJob.last_seen_at < now() - timedelta(days=scraped_days)),
+        and_(ExternalJob.source_name.notin_(SCRAPED_SOURCES), ExternalJob.last_seen_at < now() - timedelta(days=other_days)),
+    )
+    res = db.execute(update(ExternalJob).where(ExternalJob.status == "active", stale).values(status="expired"))
+    return res.rowcount or 0

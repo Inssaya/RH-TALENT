@@ -20,8 +20,12 @@ ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_FILE=/etc/ssl
 
 WORKDIR /srv
 COPY backend/pyproject.toml ./
+# Install third-party dependencies in their own layer, keyed only on pyproject.toml, so a code change
+# rebuilds in seconds instead of re-downloading every package.
+RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; print('\n'.join(p['dependencies'] + p['optional-dependencies']['ocr'] + p['optional-dependencies']['s3']))" > /tmp/requirements.txt \
+ && pip install -r /tmp/requirements.txt && rm /tmp/requirements.txt
 COPY backend/app ./app
-RUN pip install -e ".[ocr,s3]"
+RUN pip install --no-deps -e .
 COPY backend/alembic.ini ./
 COPY backend/alembic ./alembic
 COPY backend/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

@@ -49,3 +49,41 @@ def test_ocr_reuses_mistral_settings_by_default(monkeypatch):
     monkeypatch.setattr(httpx, "post", fake_post)
     parsing._ocr_mistral(b"x", "application/pdf")
     assert seen["url"] == "https://api.mistral.ai/v1/ocr"
+
+
+# ---- embeddings: bge-m3 behind the embedding service ----
+def _bge_settings(monkeypatch):
+    from app.ai import embeddings
+    s = Settings(_env_file=None, embeddings_provider="bge-m3", embed_url="http://embed:8001", embedding_dim=4)
+    monkeypatch.setattr(embeddings, "get_settings", lambda: s)
+    embeddings._remote_one.cache_clear()
+    return embeddings
+
+
+def test_embed_uses_service_and_caches_repeated_text(monkeypatch):
+    emb = _bge_settings(monkeypatch)
+    calls = []
+
+    def fake_post(url, json, timeout):
+        calls.append(json["texts"])
+        return httpx.Response(200, json={"vectors": [[3.0, 4.0, 0.0, 0.0]] * len(json["texts"])},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    v = emb.embed("same experience text")
+    assert v == pytest.approx([0.6, 0.8, 0.0, 0.0])  # normalised and padded to the configured dimension
+    emb.embed("same experience text")
+    assert calls == [["same experience text"]]  # the second call is served from the cache
+    assert len(emb.embed_many(["a", "b", "c"], batch=2)) == 3 and [len(c) for c in calls[1:]] == [2, 1]
+
+
+def test_embed_never_falls_back_to_hash_vectors(monkeypatch):
+    emb = _bge_settings(monkeypatch)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    def down(url, json, timeout):
+        raise httpx.ConnectError("service down")
+
+    monkeypatch.setattr(httpx, "post", down)
+    with pytest.raises(RuntimeError, match="embedding service unavailable"):
+        emb.embed("anything")

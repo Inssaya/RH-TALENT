@@ -174,6 +174,8 @@ def scrape_detail_urls(urls: list[str], client: httpx.Client | None = None, dela
     the past). Returns {"jobs": [...], "stats": {...}} like scrape_joblia."""
     stats = {"urls": 0, "parsed": 0, "no_jsonld": 0, "blocked": 0, "expired": 0}
     jobs: list[dict] = []
+    closed: list[dict] = []  # offers whose validThrough already passed (kept so they are not re-fetched every day)
+    unreadable: list[str] = []  # pages without any JobPosting block (news posts, "spontaneous applications", ...)
     today = time.strftime("%Y-%m-%d")
     for u in urls:
         stats["urls"] += 1
@@ -184,13 +186,25 @@ def scrape_detail_urls(urls: list[str], client: httpx.Client | None = None, dela
         parsed = parse_jobposting_jsonld(html, u)
         if not parsed:
             stats["no_jsonld"] += 1
+            unreadable.append(u)
             continue
         if (parsed[0]["valid_through"] or "9999")[:10] < today:
             stats["expired"] += 1
+            closed.append(parsed[0])
             continue
         jobs.append(parsed[0])
         stats["parsed"] += 1
-    return {"jobs": jobs, "stats": stats}
+    return {"jobs": jobs, "closed": closed, "unreadable": unreadable, "stats": stats}
+
+
+def canonical_offer_url(site: str, url: str) -> str:
+    """The URL form stored for an offer, so a listing/sitemap URL can be matched with what the detail page's
+    JSON-LD reported (stagiaires.ma: sitemap has www + slug, the JSON-LD url is `stagiaires.ma/.../<id>`)."""
+    if site == "stagiaires":
+        m = re.search(r"/stage-emploi-maroc/(\d+)", url)
+        if m:
+            return f"https://stagiaires.ma/stage-emploi-maroc/{m.group(1)}"
+    return url
 
 
 # --------------------------------------------------------------------------------------------------------
