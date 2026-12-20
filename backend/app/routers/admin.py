@@ -191,6 +191,30 @@ def sources(user: User = Depends(admin), db: Session = Depends(get_db)):
             "problems": [out(r) for r in latest.values() if r.status in ("warn", "failed")]}
 
 
+@router.get("/ml-model")
+def ml_model(user: User = Depends(admin), db: Session = Depends(get_db)):
+    """The answer-quality model shown to recruiters as a second opinion: version, training date, dataset, metrics
+    (honestly labelled as synthetic) and how much real recruiter feedback has been collected since."""
+    from ..config import get_settings
+    from ..ml import inference
+    from ..models import AnswerEvaluation, AnswerFeedback
+    info = inference.model_info()
+    m = inference.load_model()
+    provider = get_settings().embeddings_provider
+    out: dict = {"installed": info is not None, "current_embeddings_provider": provider}
+    if info and m:
+        out |= {"model": {**info, "algorithm": m.get("algorithm"), "caveat": m.get("caveat"), "embedding": m.get("embedding"),
+                          "C": m.get("C"), "features": m.get("features")},
+                "active": m.get("embedding", {}).get("provider") == provider}
+    ratings = db.scalars(select(AnswerFeedback.recruiter_rating)).all()
+    out["real_feedback"] = {
+        "rated_answers_with_consent": len(ratings),
+        "enough_to_measure": len(ratings) >= 30,
+        "evaluations_with_ml_opinion": db.scalar(select(func.count()).select_from(AnswerEvaluation)
+                                                 .where(AnswerEvaluation.ml_label.is_not(None))) or 0}
+    return out
+
+
 @router.get("/feedback")
 def feedback(user: User = Depends(admin), db: Session = Depends(get_db)):
     rows = db.execute(select(Feedback, Job.title).join(Application, Application.id == Feedback.application_id)

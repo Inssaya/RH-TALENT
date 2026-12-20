@@ -13,8 +13,11 @@ export default function Track({ params }: { params: Promise<{ token: string }> }
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
 
+  const [interview, setInterview] = useState<{ status: string } | null>(null);
+
   useEffect(() => {
     api<Tracking>(`/public/track/${token}`).then(setData).catch((e: ApiError) => setError(String(e.detail)));
+    api<{ status: string }>(`/public/track/${token}/interview`).then(setInterview).catch(() => setInterview(null)); // 404 = no interview
   }, [token]);
 
   const act = async (path: string, confirmMsg?: string) => {
@@ -47,6 +50,15 @@ export default function Track({ params }: { params: Promise<{ token: string }> }
         </div>
         <TrackingDetail data={data} onHumanReview={() => act("human-review")} />
       </div>
+      {interview && interview.status !== "expired" && (
+        <div className="card flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="h2">{t("Short written interview")}</h2>
+            <p className="muted">{interview.status === "invited" || interview.status === "started" ? t("The recruiter invited you to answer a few questions. It is optional.") : t("Your answers were sent.")}</p>
+          </div>
+          {(interview.status === "invited" || interview.status === "started") && <Link className="btn-primary" href={`/track/${token}/interview`}>{interview.status === "started" ? t("Continue") : t("Open the interview")}</Link>}
+        </div>
+      )}
       <div className="card space-y-3">
         <h2 className="h2">{t("Your rights")}</h2>
         <div className="flex flex-wrap gap-2">

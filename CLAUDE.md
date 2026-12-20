@@ -36,6 +36,11 @@ to the two sites, Tavily blocklist. Next phase (bge-m3, AI interview, ML model, 
 (recruiter-triggered interview invites only, interview weight cap 0.20, real Mistral for the LLM).
 Run backend tests with `scripts/test-backend.sh` (uses the compose Postgres test DB, no rebuild).
 
+**Update 2026-12-20**: AI interview v0 (recruiter-triggered, EN/FR) and the answer-quality ML model v1 are built and
+deployed (migration 0007). Code: `backend/app/ai/interview*.py`, `interview_service.py`, `backend/app/ml/` (retrain with
+`tm train-answer-model`; labels are synthetic, see `agents/reports/dev-2026-12-20-ai-interview-and-ml-model.md`). Still open:
+bge-m3 container + re-embed + recalibration, real Mistral key, e-mail automation.
+
 **Phase 2 — IN PROGRESS (older notes).** Reality check (2026-12-14, `agents/reports/scraping-feasibility-2026-12-14.md`): of the 5
 planned sites NONE is scrapeable (ReKrute WAF/robots, Emploi.ma Cloudflare, MarocAnnonces robots Disallow, Anapec/Mjobs
 unreachable from cloud, retry from home). joblia.ma (internships/PFE) works: `scrape_joblia()` in `ai/scraping.py`

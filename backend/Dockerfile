@@ -22,7 +22,7 @@ WORKDIR /srv
 COPY backend/pyproject.toml ./
 # Install third-party dependencies in their own layer, keyed only on pyproject.toml, so a code change
 # rebuilds in seconds instead of re-downloading every package.
-RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; print('\n'.join(p['dependencies'] + p['optional-dependencies']['ocr'] + p['optional-dependencies']['s3']))" > /tmp/requirements.txt \
+RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; print('\n'.join(p['dependencies'] + p['optional-dependencies']['ocr'] + p['optional-dependencies']['s3'] + p['optional-dependencies']['ml']))" > /tmp/requirements.txt \
  && pip install -r /tmp/requirements.txt && rm /tmp/requirements.txt
 COPY backend/app ./app
 RUN pip install --no-deps -e .

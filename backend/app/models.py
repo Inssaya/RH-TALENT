@@ -260,6 +260,10 @@ class Score(Base):
     provisional: Mapped[bool] = mapped_column(Boolean, default=False)  # degraded mode
     flags: Mapped[list] = mapped_column(JSONB, default=list)
     weights_version: Mapped[int] = mapped_column(Integer, default=1)
+    # Set once an AI interview has been evaluated: `total` is then the hybrid score, `cv_total` the CV-only score
+    # (after the requirement rule engine), `interview_total` the interview sub-score on 0..100.
+    cv_total: Mapped[float | None] = mapped_column(Float, nullable=True)
+    interview_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     prompt_version: Mapped[str] = mapped_column(String(40), default="")
     model_id: Mapped[str] = mapped_column(String(80), default="")
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -366,3 +370,93 @@ class JobAlert(Base):
     user_id: Mapped[uuid.UUID] = fk("users.id", unique=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Interview(Base):
+    """Gap-driven AI screening interview. Triggered by a recruiter, answered by the candidate, rated by an LLM
+    rubric (and a small ML model as a second opinion), confirmed or corrected by the recruiter."""
+    __tablename__ = "interviews"
+    id: Mapped[uuid.UUID] = pk()
+    application_id: Mapped[uuid.UUID] = fk("applications.id", unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="invited")  # invited|started|completed|evaluated|expired
+    language: Mapped[str] = mapped_column(String(5), default="en")  # en | fr
+    invited_by: Mapped[uuid.UUID | None] = fk("users.id", ondelete="SET NULL", nullable=True)
+    consent_interview: Mapped[bool] = mapped_column(Boolean, default=False)
+    consent_training: Mapped[bool] = mapped_column(Boolean, default=False)  # may the answers be reused to improve the tool
+    question_source: Mapped[str] = mapped_column(String(10), default="template")  # llm | template
+    model_id: Mapped[str] = mapped_column(String(80), default="")
+    prompt_version: Mapped[str] = mapped_column(String(40), default="")
+    invited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    questions: Mapped[list["InterviewQuestion"]] = relationship(
+        cascade="all, delete-orphan", order_by="InterviewQuestion.ordinal")
+
+
+class InterviewQuestion(Base):
+    __tablename__ = "interview_questions"
+    id: Mapped[uuid.UUID] = pk()
+    interview_id: Mapped[uuid.UUID] = fk("interviews.id", index=True)
+    ordinal: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10))  # gap | shared
+    target_type: Mapped[str] = mapped_column(String(20), default="")  # requirement | skill | experience | ""
+    target_id: Mapped[str] = mapped_column(String(80), default="")
+    target_label: Mapped[str] = mapped_column(String(300), default="")
+    cv_state: Mapped[str] = mapped_column(String(10), default="")  # listed | missing: what the CV showed
+    text: Mapped[str] = mapped_column(Text)
+    answer: Mapped["InterviewAnswer | None"] = relationship(cascade="all, delete-orphan", uselist=False)
+
+
+class InterviewAnswer(Base):
+    __tablename__ = "interview_answers"
+    id: Mapped[uuid.UUID] = pk()
+    question_id: Mapped[uuid.UUID] = fk("interview_questions.id", unique=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    evaluation: Mapped["AnswerEvaluation | None"] = relationship(cascade="all, delete-orphan", uselist=False)
+
+
+class AnswerEvaluation(Base):
+    """Ratings of one answer: LLM/rules rubric, the ML second opinion, and the recruiter's confirmation."""
+    __tablename__ = "answer_evaluations"
+    id: Mapped[uuid.UUID] = pk()
+    answer_id: Mapped[uuid.UUID] = fk("interview_answers.id", unique=True)
+    source: Mapped[str] = mapped_column(String(10), default="rules")  # llm | rules
+    correctness: Mapped[float] = mapped_column(Float, default=0.0)  # 0..5
+    completeness: Mapped[float] = mapped_column(Float, default=0.0)
+    depth: Mapped[float] = mapped_column(Float, default=0.0)
+    practical: Mapped[bool] = mapped_column(Boolean, default=False)  # describes real hands-on experience
+    evidence: Mapped[list] = mapped_column(JSONB, default=list)  # [{quote, verified}]
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=True)
+    flags: Mapped[list] = mapped_column(JSONB, default=list)
+    model_id: Mapped[str] = mapped_column(String(80), default="")
+    prompt_version: Mapped[str] = mapped_column(String(40), default="")
+    rubric_version: Mapped[str] = mapped_column(String(40), default="")
+    ml_label: Mapped[str] = mapped_column(String(10), default="")  # weak | partial | strong
+    ml_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ml_model_version: Mapped[str] = mapped_column(String(40), default="")
+    recruiter_rating: Mapped[float | None] = mapped_column(Float, nullable=True)  # 0..5, overrides the AI rating
+    recruiter_comment: Mapped[str] = mapped_column(Text, default="")
+    recruiter_id: Mapped[uuid.UUID | None] = fk("users.id", ondelete="SET NULL", nullable=True)
+    rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AnswerFeedback(Base):
+    """Training/validation record: what the AI predicted vs what the recruiter decided. Written only when the
+    candidate gave the separate consent to reuse answers. No link to a person except an erasable application id."""
+    __tablename__ = "answer_feedback"
+    id: Mapped[uuid.UUID] = pk()
+    application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)  # no FK: erased with the application
+    candidate_ref: Mapped[str] = mapped_column(String(16), default="")  # pseudonym
+    question_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    question_text: Mapped[str] = mapped_column(Text, default="")
+    answer_text: Mapped[str] = mapped_column(Text, default="")
+    ai_prediction: Mapped[dict] = mapped_column(JSONB, default=dict)
+    recruiter_rating: Mapped[float] = mapped_column(Float)
+    job_category: Mapped[str] = mapped_column(String(40), default="")
+    language: Mapped[str] = mapped_column(String(5), default="")
+    model_version: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

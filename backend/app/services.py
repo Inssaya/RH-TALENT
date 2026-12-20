@@ -157,6 +157,7 @@ def score_application(db: Session, app: Application, fast: bool = False) -> Scor
         flags.append("rule_based_assessment")
     score = app.score or Score(application_id=app.id, job_id=job.id)
     score.job_version, score.total, score.subscores = version.number, result["total"], result["subscores"]
+    score.cv_total = score.interview_total = None  # a fresh CV score; an evaluated interview is re-applied below
     score.detail, score.knockout_failed, score.flags = result["detail"], result["knockout_failed"], flags
     score.provisional, score.weights_version = False, job.weights_version
     score.prompt_version = "requirement_assess_v1"
@@ -167,6 +168,12 @@ def score_application(db: Session, app: Application, fast: bool = False) -> Scor
         db.add(score)
     app.processing, app.scored_at, app.processing_error = "scored", now(), ""
     db.flush()
+    from .models import Interview
+    iv = db.scalar(select(Interview).where(Interview.application_id == app.id, Interview.status == "evaluated"))
+    if iv:  # the CV was re-scored (job edited, reprocess): keep what the interview proved
+        from .ai.interview_scoring import apply_interview
+        apply_interview(score, iv)
+        db.flush()
     return score
 
 
@@ -441,7 +448,8 @@ def export_person(db: Session, applicant_ids: list, user: User | None = None) ->
             "job": a.job.title, "organization": a.job.organization.name, "status": candidate_status(a),
             "submitted_at": a.submitted_at.isoformat(), "profile_extracted": a.profile,
             "score": {"total": a.score.total, "subscores": a.score.subscores,
-                      "requirements": a.score.detail.get("requirements", [])} if a.score else None})
+                      "requirements": a.score.detail.get("requirements", [])} if a.score else None,
+            "interview": _export_interview(db, a)})
     cq = select(ConsentRecord).where(ConsentRecord.applicant_id.in_(applicant_ids) if applicant_ids else False)
     if user:
         cq = select(ConsentRecord).where((ConsentRecord.user_id == user.id) |
@@ -450,6 +458,19 @@ def export_person(db: Session, applicant_ids: list, user: User | None = None) ->
         out["consents"].append({"type": c.type, "granted": c.granted, "notice_version": c.notice_version,
                                 "at": c.created_at.isoformat()})
     return out
+
+
+def _export_interview(db: Session, a: Application) -> dict | None:
+    from .models import Interview
+    iv = db.scalar(select(Interview).where(Interview.application_id == a.id))
+    if not iv:
+        return None
+    return {"status": iv.status, "language": iv.language, "consent_training": iv.consent_training,
+            "questions": [{"question": q.text, "answer": q.answer.text if q.answer else None,
+                           "ai_rating": ({"correctness": q.answer.evaluation.correctness, "completeness": q.answer.evaluation.completeness,
+                                          "depth": q.answer.evaluation.depth, "model": q.answer.evaluation.model_id,
+                                          "recruiter_rating": q.answer.evaluation.recruiter_rating}
+                                         if q.answer and q.answer.evaluation else None)} for q in iv.questions]}
 
 
 def _delete_document(db: Session, doc_id) -> int:
@@ -469,7 +490,9 @@ def erase_application(db: Session, app: Application) -> dict:
     job = app.job
     doc_id = app.document_id
     db.execute(delete(Feedback).where(Feedback.application_id == app.id))
-    db.delete(app)
+    from .models import AnswerFeedback
+    db.execute(delete(AnswerFeedback).where(AnswerFeedback.application_id == app.id))
+    db.delete(app)  # interview, questions, answers and evaluations go with it (ON DELETE CASCADE)
     db.flush()
     files = _delete_document(db, doc_id)
     db.flush()

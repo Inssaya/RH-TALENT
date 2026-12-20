@@ -124,6 +124,12 @@ def pull_external_jobs():
     return _run(_pull_external_jobs)
 
 
+@celery.task(name="app.tasks.evaluate_interview", autoretry_for=(Exception,), retry_backoff=True, max_retries=2)
+def evaluate_interview(interview_id: str):
+    from .interview_service import evaluate_interview as run
+    return _run(run, interview_id)
+
+
 @celery.task(name="app.tasks.scrape_site", soft_time_limit=2400, time_limit=2700)
 def scrape_site(site: str):
     """Daily crawl of one job site. Hard limit 45 min, well under Redis' 1 h redelivery window (acks_late)."""

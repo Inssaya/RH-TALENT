@@ -500,6 +500,24 @@ def scrape_run_cmd(args):
             print(f"{site}: {run.status} {run.stats} {run.note}", flush=True)
 
 
+def train_answer_model(args):
+    """Train the answer-quality model offline on a synthetic EN+FR dataset and save it (versioned JSON)."""
+    from .ml.train import run
+    m = run(candidates=args.candidates, seed=args.seed, version=args.version, llm_sample=args.llm_sample)
+    both = m["metrics"]["slices"]["test_both"]["model"]
+    print(f"\n{m['version']}: strict test (new candidates AND new question families) n={both['n']} "
+          f"accuracy={both['accuracy']} CI95={both['accuracy_ci95']} macro-F1={both['macro_f1']}")
+    print("confusion (rows=true weak/partial/strong, cols=predicted):", both["confusion"])
+    print("caveat:", m["caveat"])
+
+
+def eval_answer_model(args):
+    """Measure the model and the AI rubric against recruiter ratings collected from real interviews."""
+    from .ml.evaluate import feedback_metrics
+    with session_factory()() as db:
+        print(json.dumps(feedback_metrics(db), indent=2, ensure_ascii=False))
+
+
 def audit_verify(_):
     from .audit import verify_chain
     with session_factory()() as db:
@@ -572,6 +590,13 @@ def main():
     s.add_argument("--site", choices=["joblia", "stagiaires", "all"], default="all")
     s.add_argument("--max-new", type=int, default=None)
     s.set_defaults(fn=scrape_run_cmd)
+    s = sub.add_parser("train-answer-model")
+    s.add_argument("--candidates", type=int, default=1000)
+    s.add_argument("--seed", type=int, default=7)
+    s.add_argument("--version", default="answer_quality_v1")
+    s.add_argument("--llm-sample", type=int, default=0, help="also rate this many held-out answers with the product's LLM rubric")
+    s.set_defaults(fn=train_answer_model)
+    sub.add_parser("eval-answer-model").set_defaults(fn=eval_answer_model)
     for name, fn in (("reset-2fa", reset_2fa), ("verify-email", verify_email)):
         s = sub.add_parser(name)
         s.add_argument("email")

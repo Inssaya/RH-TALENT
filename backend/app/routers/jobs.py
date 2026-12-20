@@ -352,6 +352,61 @@ def read_application(app_id: str, request: Request, ctx: OrgContext = Depends(or
     }
 
 
+class InterviewInviteIn(BaseModel):
+    language: str = "en"
+
+
+class AnswerRatingIn(BaseModel):
+    rating: float
+    comment: str = ""
+
+
+def _app_interview(db: Session, app: Application):
+    from ..models import Interview
+    return db.scalar(select(Interview).where(Interview.application_id == app.id))
+
+
+@router.get("/applications/{app_id}/interview")
+def read_interview(app_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    app = get_app(db, ctx, app_id)
+    return {"interview": svc.recruiter_view(app, _app_interview(db, app))}
+
+
+@router.post("/applications/{app_id}/interview/invite")
+def invite_interview(app_id: str, body: InterviewInviteIn, ctx: OrgContext = Depends(org_context),
+                     db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    app = get_app(db, ctx, app_id)
+    if ctx.user.role != "recruiter":
+        raise HTTPException(403, "A human recruiter is required for this action")
+    svc.invite(db, app, ctx.user, body.language)
+    return {"interview": svc.recruiter_view(app, _app_interview(db, app))}
+
+
+@router.post("/applications/{app_id}/interview/answers/{answer_id}/rating")
+def rate_interview_answer(app_id: str, answer_id: str, body: AnswerRatingIn, ctx: OrgContext = Depends(org_context),
+                          db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    app = get_app(db, ctx, app_id)
+    iv = _app_interview(db, app)
+    if iv is None:
+        raise HTTPException(404, "Not found")
+    svc.rate_answer(db, app, iv, answer_id, ctx.user, body.rating, body.comment)
+    return {"interview": svc.recruiter_view(app, iv)}
+
+
+@router.post("/applications/{app_id}/interview/evaluate")
+def reevaluate_interview(app_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    app = get_app(db, ctx, app_id)
+    iv = _app_interview(db, app)
+    if iv is None or iv.status not in ("completed", "evaluated"):
+        raise HTTPException(409, "The interview is not finished")
+    svc.evaluate_interview(db, iv.id)
+    return {"interview": svc.recruiter_view(app, iv)}
+
+
 @router.get("/applications/{app_id}/cv")
 def download_cv(app_id: str, request: Request, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     app = get_app(db, ctx, app_id)

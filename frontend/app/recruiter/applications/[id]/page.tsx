@@ -3,6 +3,7 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useApp } from "@/components/Providers";
+import InterviewPanel from "@/components/InterviewPanel";
 import { Alert, Bar, FLAG_LABEL, ScoreBadge, Spinner, StatusChip, STATUS_LABEL, useGuard } from "@/components/ui";
 import { LANGS } from "@/lib/labels";
 import { SUBSCORE_LABEL } from "@/lib/types";
@@ -111,6 +112,7 @@ export default function ApplicationPage({ params }: { params: Promise<{ id: stri
               <button className="btn-secondary">{t("Send feedback")}</button>
             </form>
           </section>
+          <InterviewPanel applicationId={id} canInvite={user.role === "recruiter"} onChanged={load} />
           <section className="card space-y-2">
             <h2 className="h2">{t("Extracted profile")}</h2>
             {a.profile.summary && <p className="text-sm text-slate-700">{a.profile.summary}</p>}

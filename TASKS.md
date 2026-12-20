@@ -4,6 +4,20 @@ Session log for work done on this repo by Claude Code across the team's machines
 
 ---
 
+## 2026-12-20 — ASUS (Yassine), Claude Sonnet 5.5
+
+AI interview v0 and answer-quality ML model v1. Report: `agents/reports/dev-2026-12-20-ai-interview-and-ml-model.md`.
+- Interview: recruiter-triggered invite (EN/FR), gap-driven questions, candidate consent + written answers, LLM rubric with
+  verified quotes (rules fallback), rule engine (credits, never lowers the CV score), hybrid score with weight cap 0.20,
+  recruiter confirm/correct, `answer_feedback` only with separate consent. Migration `0007`; routes in `routers/jobs.py`,
+  `routers/public.py`; UI `components/InterviewPanel.tsx`, `app/track/[token]/interview/page.tsx`.
+- ML: `backend/app/ml/` (dataset, features, train, evaluate, inference, challenge set). `tm train-answer-model`,
+  `tm eval-answer-model`. Strict synthetic test 89.1% (n=479), hand-written set 61.1%; labels are synthetic. Admin tab "ML model".
+- Tests: 183 pass. Images rebuilt one at a time (api, worker, beat, web). `scikit-learn` is the new `ml` extra.
+- NOT done: bge-m3 container (download too slow, no re-embed/recalibration yet), real Mistral key, e-mail automation.
+
+---
+
 ## 2026-12-14 — cloud session (Claude, no Docker/.env/API keys)
 
 External jobs, Phase 2 prep (CLAUDE.md order). Unit tests only; nothing deployed, full stack not run.
