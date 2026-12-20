@@ -55,6 +55,24 @@ before: 50), which would stop it separating applicants. Real applicants to a job
 - There is **no fallback to hash vectors** if the embed service is down (mixing providers would corrupt rankings). Search:
   AI search now degrades to keyword search (tested). Scoring a new application fails and is retried by Celery.
 - The answer-quality ML model was trained on hash vectors, so the safety guard switched it off at the switch; it was retrained
-  on bge-m3 as `answer_quality_v2` (see the interview/ML report for its numbers).
+  on bge-m3 as `answer_quality_v2` (no LLM calls, 45 min on CPU). Same synthetic data and same split as v1:
+
+  | | v1 (hash) | v2 (bge-m3) |
+  |---|---|---|
+  | strict test (new people AND new question families, n=479) | 89.1% | **98.1%** (CI 96.7-99.2) |
+  | new topics only | 87.9% | 96.8% |
+  | hand-written challenge set (36 answers, not from the generator) | 61.1% | **94.4%** (CI 86-100; rules 44.4%) |
+  | chosen features | full (embedding adds ~0 over simple) | full, C=0.1 (family-grouped CV 98.3%) |
+
+  With hash vectors the embedding added almost nothing; with bge-m3 it is what carries the gain, notably on text the generator
+  never wrote (challenge set +33 points). Caveats: labels are synthetic, the challenge set is only 36 answers labelled by the
+  developer, and real accuracy needs recruiter-rated interviews (`tm eval-answer-model --from-feedback`). The 9 errors on the
+  strict test are all strong answers predicted as partial.
 - Rollback: restore the previous `.env` values (hash, 0.05, 0.55), run `tm reembed`, rescore; or restore the DB dump.
 - `AI_SEARCH_MIN_COS` may be left empty (falls back to `SEM_LOW`); an empty value in `.env` no longer crashes startup.
+
+## LLM: local hybrid (same evening)
+The OpenAI key used for testing was removed after it consumed real money. The app now uses a local Ollama model
+(`phi3-tm` = phi3:mini with a 3072-token context so it fits in free RAM) only for question wording and external-job
+extraction (`LLM_KINDS`). Everything that decides a score (rubric, requirement assessment, CV extraction) uses rules/ML.
+Output is checked: questions must name their topic, extracted job fields must appear in the source text.

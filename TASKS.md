@@ -23,7 +23,10 @@ AI interview v0 and answer-quality ML model v1. Report: `agents/reports/dev-2026
   `MISTRAL_BASE_URL=http://host.docker.internal:11434/v1`, restricted by `LLM_KINDS=interview_generate,external_job_extract`.
   Scoring, interview rating, CV extraction, job chat and the assistant never call the small model (rules/ML only).
   Local-model output is checked: interview questions must name their topic, external-job fields must appear in the source text.
-- NOT done: real Mistral key (3 `.env` lines + empty `LLM_KINDS`), ML model v2 numbers (retrain on bge-m3 run last, see report).
+- ML model v2 (bge-m3, no LLM calls) is live: strict test 98.1% (v1 89.1%), hand-written set 94.4% (v1 61.1%); synthetic labels.
+- External jobs now have their own section `/external-jobs` (description search, search by CV, filters) via `/public/external-jobs*`;
+  `/public/jobs` and the homepage are platform jobs only.
+- NOT done: real Mistral key (3 `.env` lines + empty `LLM_KINDS`).
 
 ---
 

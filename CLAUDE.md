@@ -36,7 +36,7 @@ to the two sites, Tavily blocklist. Next phase (bge-m3, AI interview, ML model, 
 (recruiter-triggered interview invites only, interview weight cap 0.20, real Mistral for the LLM).
 Run backend tests with `scripts/test-backend.sh` (uses the compose Postgres test DB, no rebuild).
 
-**Update 2026-12-20 (evening)**: bge-m3 is live (report `agents/reports/dev-2026-12-20-bge-m3-switch.md`). The LLM is now hybrid: local Ollama `phi3-tm` limited by `LLM_KINDS` to question wording and external-job extraction; no paid API key is configured (never use a paid key for tests/bulk jobs without asking; the user was billed ~3M tokens by OpenAI). Real Mistral later = edit 3 `.env` lines and empty `LLM_KINDS`.
+**Update 2026-12-20 (evening)**: bge-m3 is live (report `agents/reports/dev-2026-12-20-bge-m3-switch.md`). The LLM is now hybrid: local Ollama `phi3-tm` limited by `LLM_KINDS` to question wording and external-job extraction; no paid API key is configured (never use a paid key for tests/bulk jobs without asking; the user was billed ~3M tokens by OpenAI). Real Mistral later = edit 3 `.env` lines and empty `LLM_KINDS`. External jobs are a SEPARATE section (`/external-jobs`, `/public/external-jobs*`): never merge them back into `/jobs`. ML v2 on bge-m3 is current (retrain: `tm train-answer-model`, needs the embed container).
 **Update 2026-12-20**: AI interview v0 (recruiter-triggered, EN/FR) and the answer-quality ML model v1 are built and
 deployed (migration 0007). Code: `backend/app/ai/interview*.py`, `interview_service.py`, `backend/app/ml/` (retrain with
 `tm train-answer-model`; labels are synthetic, see `agents/reports/dev-2026-12-20-ai-interview-and-ml-model.md`). Still open:
