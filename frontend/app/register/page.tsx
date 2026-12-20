@@ -67,7 +67,7 @@ export default function Register() {
         )}
         <label className="flex items-start gap-2 text-sm text-slate-600">
           <input type="checkbox" name="accept_terms" required className="mt-1" />
-          <span>{t("I accept the terms of use and the privacy notice.")} <Link href="/legal/privacy" className="text-brand-700 underline" target="_blank">{t("Privacy and your rights")}</Link></span>
+          <span>{t("I accept the terms of use and the privacy notice.")} <Link href="/legal/terms" className="text-brand-700 underline" target="_blank">{t("Terms of use")}</Link>{" · "}<Link href="/legal/privacy" className="text-brand-700 underline" target="_blank">{t("Privacy and your rights")}</Link></span>
         </label>
         <Turnstile onToken={onCfToken} />
         <button className="btn-primary w-full" disabled={busy || (turnstileEnabled() && !cfToken)}>{t("Create my account")}</button>

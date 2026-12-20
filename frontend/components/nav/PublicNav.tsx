@@ -22,6 +22,7 @@ export default function PublicNav() {
             <IconSearch className="h-4 w-4" />
             {t("Jobs")}
           </Link>
+          <Link href="/companies" className="hover:text-brand-700">{t("Companies")}</Link>
           <Link href="/external-jobs" className="hover:text-brand-700">{t("External jobs")}</Link>
           <Link href="/how-ai-works" className="flex items-center gap-1.5 hover:text-brand-700">
             <IconLightbulb className="h-4 w-4" />

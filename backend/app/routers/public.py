@@ -151,6 +151,34 @@ def search(q: str = "", city: str = "", remote: str = "", contract: str = "", se
     return {"total": len(entries), "page": page, "items": items}
 
 
+@router.get("/organizations")
+def organizations(q: str = "", db: Session = Depends(get_db)):
+    """Directory of active organizations that currently have at least one published job."""
+    counts = (select(Job.organization_id, func.count().label("n")).where(Job.status == "published")
+              .group_by(Job.organization_id).subquery())
+    stmt = (select(Organization, counts.c.n).join(counts, counts.c.organization_id == Organization.id)
+            .where(Organization.status == "active"))
+    if q.strip():
+        like = f"%{q.strip()[:80]}%"
+        stmt = stmt.where(or_(Organization.name.ilike(like), Organization.sector.ilike(like), Organization.city.ilike(like)))
+    rows = db.execute(stmt.order_by(counts.c.n.desc(), Organization.name).limit(200)).all()
+    return [{"name": o.name, "slug": o.slug, "sector": o.sector, "city": o.city, "country": o.country,
+             "verified": o.verified, "open_jobs": n} for o, n in rows]
+
+
+@router.get("/organizations/{slug}")
+def organization(slug: str, db: Session = Depends(get_db)):
+    org = db.scalar(select(Organization).where(Organization.slug == slug, Organization.status == "active"))
+    if not org:
+        raise HTTPException(404, "Not found")
+    rows = db.execute(select(Job, Organization).join(Organization, Organization.id == Job.organization_id)
+                      .where(Job.organization_id == org.id, Job.status == "published")
+                      .order_by(Job.published_at.desc()).limit(100)).all()
+    return {"name": org.name, "slug": org.slug, "sector": org.sector, "size": org.size, "city": org.city,
+            "country": org.country, "website": org.website, "description": org.description, "verified": org.verified,
+            "jobs": [public_job(j, o) for j, o in rows]}
+
+
 @router.get("/jobs/{slug}")
 def job_detail(slug: str, db: Session = Depends(get_db)):
     row = db.execute(select(Job, Organization, JobVersion).join(Organization, Organization.id == Job.organization_id)
@@ -326,10 +354,12 @@ def search_external(q: str = "", city: str = "", remote: str = "", contract: str
         stmt = stmt.where(or_(ExternalJob.title.ilike(like), ExternalJob.company_name.ilike(like),
                               ExternalJob.description.ilike(like),
                               func.cast(ExternalJob.skills, Text).ilike(like)))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(stmt.order_by(func.coalesce(ExternalJob.posted_at, ExternalJob.fetched_at).desc())
-                      .offset((page - 1) * 20).limit(20)).all()
-    return {"total": total, "page": page, "items": [public_external_job(e) for e in rows]}
+    # Same ranking as before the split: PFE and AI/data postings first, then newest first. A few hundred to a few
+    # thousand rows, so ranking in Python is fine.
+    rows = db.scalars(stmt.limit(3000)).all()
+    rows.sort(key=lambda e: (_priority(e.contract_type, e.title), (e.posted_at or e.fetched_at).isoformat()), reverse=True)
+    items = [public_external_job(e) for e in rows[(page - 1) * 20: page * 20]]
+    return {"total": len(rows), "page": page, "items": items}
 
 
 @router.post("/external-jobs/search-by-cv")

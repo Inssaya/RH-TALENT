@@ -57,3 +57,18 @@ def test_external_jobs_live_in_their_own_section(client):
     assert any(j["title"] == title and j["external_url"].endswith(tag) for j in kw)
     ai = anon.get("/api/public/external-jobs", params={"q": title, "mode": "ai"}).json()["items"]
     assert any(j["title"] == title for j in ai)
+
+
+def test_organization_directory_and_recruiter_inbox(client):
+    register(client, f"inbox-{uuid.uuid4().hex[:8]}@acme.example.org")
+    job = published_job(client)
+    anon = TestClient(app)
+    orgs = anon.get("/api/public/organizations").json()
+    assert any(o["open_jobs"] >= 1 for o in orgs)
+    slug = next(o["slug"] for o in orgs if o["open_jobs"] >= 1)
+    detail = anon.get(f"/api/public/organizations/{slug}").json()
+    assert detail["jobs"] and anon.get("/api/public/organizations/nope-nope").status_code == 404
+    r = client.get("/api/applications")  # the recruiter's inbox: only their own organization, empty is fine
+    assert r.status_code == 200 and {"total", "page", "items"} <= set(r.json())
+    assert anon.get("/api/applications").status_code in (401, 403)
+    assert job["slug"]

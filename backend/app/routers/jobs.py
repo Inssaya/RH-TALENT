@@ -20,6 +20,7 @@ from ..models import (
     ApplicationEvent,
     Document,
     Feedback,
+    Interview,
     Job,
     JobVersion,
     Score,
@@ -288,6 +289,44 @@ def app_row(app: Application, blind: bool) -> dict:
             "knockout_failed": s.knockout_failed if s else False, "flags": s.flags if s else [],
             "top_missing": [c["label"] for c in (s.detail.get("counterfactuals") or [])[:2]] if s else [],
             "quality": app.document.quality if app.document else None}
+
+
+@router.get("/applications")
+def inbox(status: str = "", job_id: str = "", q: str = "", interview: str = "", sort: str = "recent",
+          page: int = 1, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    """Every application of the organization across its jobs (the per-job shortlist stays the main working view).
+    Filters: status, job, free text on name/title, interview status. Blind mode is respected per job."""
+    page = max(1, min(page, 500))
+    stmt = select(Application, Job).join(Job, Job.id == Application.job_id).where(Job.organization_id == ctx.org.id)
+    if status:
+        stmt = stmt.where(Application.status == status)
+    if job_id:
+        try:
+            stmt = stmt.where(Job.id == uuid.UUID(job_id))
+        except ValueError:
+            raise HTTPException(404, "Job not found") from None
+    if interview in ("invited", "started", "completed", "evaluated", "expired"):
+        stmt = stmt.join(Interview, Interview.application_id == Application.id).where(Interview.status == interview)
+    elif interview == "none":
+        stmt = stmt.where(~select(Interview.id).where(Interview.application_id == Application.id).exists())
+    rows = db.execute(stmt.order_by(Application.submitted_at.desc()).limit(2000)).all()
+    items = []
+    for app, job in rows:
+        row = app_row(app, job.blind_mode)
+        row.update(job_id=str(job.id), job_title=job.title)
+        # row["name"] is already masked for blind-mode jobs, so searching it cannot reveal a hidden identity
+        if q.strip() and q.strip().lower() not in f"{row.get('name', '')} {row.get('title', '')} {job.title}".lower():
+            continue
+        items.append(row)
+    if sort == "score":
+        items.sort(key=lambda r: -(r["score"] if r["score"] is not None else -1))
+    total = len(items)
+    page_items = items[(page - 1) * 25: page * 25]
+    ivs = {str(i.application_id): i.status for i in db.scalars(
+        select(Interview).where(Interview.application_id.in_([uuid.UUID(r["id"]) for r in page_items])))} if page_items else {}
+    for r in page_items:
+        r["interview"] = ivs.get(r["id"], "")
+    return {"total": total, "page": page, "items": page_items}
 
 
 @router.get("/jobs/{job_id}/shortlist")

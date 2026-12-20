@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import ApplyPanel from "@/components/ApplyPanel";
 import { SITE_URL, serverApi } from "@/lib/api";
@@ -8,7 +9,7 @@ import { getT } from "@/lib/locale";
 type Job = {
   slug: string; title: string; city: string; country: string; remote: string; contract_type: string;
   published_at: string | null; open: boolean;
-  organization: { name: string; verified: boolean; sector: string; city: string; website: string; description: string };
+  organization: { name: string; slug: string; verified: boolean; sector: string; city: string; website: string; description: string };
   draft: {
     description: string; missions: string[]; min_years_experience: number; education_level: number;
     languages: { code: string; level: string }[]; skills_required: string[]; skills_nice: string[];
@@ -55,7 +56,7 @@ export default async function JobPage({ params }: { params: Promise<{ slug: stri
         <header className="card">
           <h1 className="h1">{job.title}</h1>
           <p className="mt-1 text-slate-600">
-            {job.organization.name}
+            <Link href={`/companies/${job.organization.slug}`} className="hover:underline">{job.organization.name}</Link>
             {job.organization.verified && <span className="ms-1 text-emerald-700" title={t("Verified organization")}>✓</span>}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">

@@ -26,6 +26,11 @@ AI interview v0 and answer-quality ML model v1. Report: `agents/reports/dev-2026
 - ML model v2 (bge-m3, no LLM calls) is live: strict test 98.1% (v1 89.1%), hand-written set 94.4% (v1 61.1%); synthetic labels.
 - External jobs now have their own section `/external-jobs` (description search, search by CV, filters) via `/public/external-jobs*`;
   `/public/jobs` and the homepage are platform jobs only.
+- UI/UX pass (new pages): `/companies` + `/companies/[slug]` (public org directory/profile, job pages link to them), `/about`,
+  `/legal/terms` (the register checkbox referred to terms that did not exist), footer + nav links; candidate space split into
+  Overview / Applications / Profile and CV / Data and privacy (`app/candidate/*`, shared `components/CandidateContext.tsx`);
+  recruiter `/recruiter/applications` inbox across all jobs (filters: job, status, AI interview, search; `GET /api/applications`).
+  External list keeps PFE and AI/data first. Terms text is a template like the privacy notice (operator placeholder to fill).
 - NOT done: real Mistral key (3 `.env` lines + empty `LLM_KINDS`).
 
 ---

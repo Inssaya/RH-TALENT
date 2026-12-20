@@ -12,6 +12,7 @@ export default function RecruiterNav() {
         <Link href="/" className="text-lg font-bold tracking-tight text-brand-700">Talent<span className="text-ink">Match</span></Link>
         <nav className="flex flex-1 flex-wrap items-center gap-4 text-sm" aria-label="Main">
           <Link href="/recruiter" className="hover:text-brand-700">{t("My job posts")}</Link>
+          <Link href="/recruiter/applications" className="hover:text-brand-700">{t("Applications")}</Link>
           <Link href="/recruiter/org" className="hover:text-brand-700">{t("Organization")}</Link>
           <Link href="/how-ai-works" className="hover:text-brand-700">{t("How the AI works")}</Link>
         </nav>

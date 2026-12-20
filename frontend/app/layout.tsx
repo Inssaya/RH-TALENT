@@ -28,8 +28,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <footer className="border-t border-slate-200 bg-white">
             <div className="mx-auto flex max-w-6xl flex-wrap gap-x-6 gap-y-2 px-4 py-5 text-sm text-slate-500">
               <span>© TalentMatch</span>
+              <Link href="/about" className="hover:underline">{t("About")}</Link>
+              <Link href="/companies" className="hover:underline">{t("Companies")}</Link>
               <Link href="/how-ai-works" className="hover:underline">{t("How the AI works")}</Link>
               <Link href="/legal/privacy" className="hover:underline">{t("Privacy and your rights")}</Link>
+              <Link href="/legal/terms" className="hover:underline">{t("Terms of use")}</Link>
               <Link href="/help" className="hover:underline">{t("Help")}</Link>
               <Link href="/track" className="hover:underline">{t("I lost my tracking link")}</Link>
             </div>
