@@ -12,6 +12,8 @@ export default function CandidateNav() {
         <Link href="/" className="text-lg font-bold tracking-tight text-brand-700">Talent<span className="text-ink">Match</span></Link>
         <nav className="flex flex-1 flex-wrap items-center gap-4 text-sm" aria-label="Main">
           <Link href="/candidate" className="hover:text-brand-700">{t("My space")}</Link>
+          <Link href="/jobs" className="hover:text-brand-700">{t("Jobs")}</Link>
+          <Link href="/external-jobs" className="hover:text-brand-700">{t("External jobs")}</Link>
           <Link href="/how-ai-works" className="hover:text-brand-700">{t("How the AI works")}</Link>
         </nav>
         <div className="flex items-center gap-3 text-sm">

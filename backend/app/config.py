@@ -39,6 +39,10 @@ class Settings(BaseSettings):
 
     # AI providers. Without a key the platform runs in rule-based "degraded" mode.
     mistral_api_key: str = ""
+    # Hybrid mode: comma-separated list of LLM call kinds allowed to use the model; empty = all kinds.
+    # Used with a small local model (Ollama) so it only touches low-stakes wording, never scoring.
+    llm_kinds: str = ""
+    llm_timeout: int = 60
     mistral_base_url: str = "https://api.mistral.ai/v1"
     llm_model: str = "mistral-small-latest"
     ocr_model: str = "mistral-ocr-latest"

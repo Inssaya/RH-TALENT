@@ -175,6 +175,18 @@ skills (array of strings, technologies/skills explicitly mentioned)."""
     # calls extract_job() is responsible for deciding what "got None back" means (for us:
     # skip this snippet entirely).
 
+    # A small local model invents things, so every field it returns must be traceable to the source text:
+    # title and company must appear in what Tavily gave us (accent/case-insensitive), skills must be mentioned,
+    # and anything that fails the check is dropped (a missing field is better than a made-up one).
+    source = fold(f"{snippet['title']} {snippet['content']}")
+    for field in ("title", "company_name", "city"):
+        v = data.get(field)
+        if v and fold(str(v)) not in source:
+            data[field] = None
+    data["skills"] = [x for x in (data.get("skills") or []) if isinstance(x, str) and fold(x) in source]
+    if not data.get("title"):
+        return None
+
     data["url"] = snippet["url"]
     # The LLM never sees this as something to "extract" -- we already have the real URL
     # straight from Tavily, no guessing needed. Candidates need it to click through and

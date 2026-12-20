@@ -27,6 +27,11 @@ def _cache():
     return _redis or None
 
 
+def kind_allowed(kind: str) -> bool:
+    allowed = {k.strip() for k in get_settings().llm_kinds.split(",") if k.strip()}
+    return not allowed or kind in allowed
+
+
 def llm_available() -> bool:
     return bool(get_settings().mistral_api_key)
 
@@ -52,7 +57,7 @@ def record_degraded(kind: str, org_id=None) -> None:
 def complete_json(kind: str, prompt_version: str, system: str, user: str, org_id=None,
                   max_tokens: int = 2500) -> dict | None:
     s = get_settings()
-    if not s.mistral_api_key:
+    if not s.mistral_api_key or not kind_allowed(kind):
         return None
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     key = "llm:" + hashlib.sha256(json.dumps([s.llm_model, prompt_version, messages]).encode()).hexdigest()
@@ -65,7 +70,7 @@ def complete_json(kind: str, prompt_version: str, system: str, user: str, org_id
     for attempt in range(3):
         try:
             r = httpx.post(
-                f"{s.mistral_base_url}/chat/completions", timeout=60,
+                f"{s.mistral_base_url}/chat/completions", timeout=s.llm_timeout,
                 headers={"Authorization": f"Bearer {s.mistral_api_key}"},
                 json={"model": s.llm_model, "messages": messages, "temperature": 0,
                       "max_tokens": max_tokens, "response_format": {"type": "json_object"}},
@@ -99,13 +104,13 @@ def complete_with_tools(kind: str, messages: list[dict], tools: list[dict],
     if _fake_provider is not None:
         return _fake_provider(messages, tools)
     s = get_settings()
-    if not s.mistral_api_key:
+    if not s.mistral_api_key or not kind_allowed(kind):
         return None
     started = time.monotonic()
     for attempt in range(3):
         try:
             r = httpx.post(
-                f"{s.mistral_base_url}/chat/completions", timeout=60,
+                f"{s.mistral_base_url}/chat/completions", timeout=s.llm_timeout,
                 headers={"Authorization": f"Bearer {s.mistral_api_key}"},
                 json={"model": s.llm_model, "messages": messages, "temperature": 0,
                       "max_tokens": max_tokens, "tools": tools, "tool_choice": "auto"},

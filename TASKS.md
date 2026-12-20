@@ -16,7 +16,14 @@ AI interview v0 and answer-quality ML model v1. Report: `agents/reports/dev-2026
 - Tests: 183 pass. Images rebuilt one at a time (api, worker, beat, web). `scikit-learn` is the new `ml` extra.
 - E-mail automation (commit f1ae8c3): unsubscribe link/token/page + suppression list, recruiter digest, interview reminder, instant job alerts, migration `0008`, `backend/app/notifications.py`.
 - Bug found live and fixed: a weak interview could lower the total (now `max(cv_total, blend)`).
-- NOT done: bge-m3 container (download too slow, no re-embed/recalibration yet), real Mistral key.
+- bge-m3 switch (commit 693dbb0, report `agents/reports/dev-2026-12-20-bge-m3-switch.md`): embed container live, all data re-embedded,
+  SEM 0.51/0.78, `AI_SEARCH_MIN_COS` 0.45, AI search falls back to keyword search when embeddings are down.
+- LLM: OpenAI key REMOVED from `.env` (it was billing real money during tests). Now a HYBRID setup: local Ollama `phi3-tm`
+  (phi3:mini with num_ctx 3072, made from `ollama create`, needs the Ollama app running on Windows) via
+  `MISTRAL_BASE_URL=http://host.docker.internal:11434/v1`, restricted by `LLM_KINDS=interview_generate,external_job_extract`.
+  Scoring, interview rating, CV extraction, job chat and the assistant never call the small model (rules/ML only).
+  Local-model output is checked: interview questions must name their topic, external-job fields must appear in the source text.
+- NOT done: real Mistral key (3 `.env` lines + empty `LLM_KINDS`), ML model v2 numbers (retrain on bge-m3 run last, see report).
 
 ---
 

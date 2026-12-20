@@ -8,6 +8,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     { url: SITE_URL, changeFrequency: "daily" },
     { url: `${SITE_URL}/jobs`, changeFrequency: "hourly" },
+    { url: `${SITE_URL}/external-jobs`, changeFrequency: "daily" },
     ...jobs.map((j) => ({ url: `${SITE_URL}/jobs/${j.slug}`, lastModified: j.at || undefined })),
   ];
 }

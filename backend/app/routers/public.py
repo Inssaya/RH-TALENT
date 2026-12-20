@@ -138,31 +138,13 @@ def search(q: str = "", city: str = "", remote: str = "", contract: str = "", se
         stmt = stmt.where(or_(Job.title.ilike(like), Organization.name.ilike(like),
                               JobVersion.draft["description"].astext.ilike(like),
                               func.cast(JobVersion.draft["skills_required"], Text).ilike(like)))
-    # Merge platform jobs and external jobs into one ranked list, then paginate it. Order: priority tier first
-    # (PFE and/or AI/data topics), then platform jobs before external ones, then newest first. A few hundred
-    # to a few thousand rows, so ranking in Python is fine here.
+    # Order: priority tier first (PFE and/or AI/data topics), then newest first. A few hundred rows, so ranking in
+    # Python is fine here.
     internal = db.execute(stmt.order_by(Job.published_at.desc()).limit(500)).all()
+    # Platform jobs only. Jobs found elsewhere on the web live in their own section (/public/external-jobs):
+    # they are never mixed into this list, the recruiter dashboards or the scoring.
     entries = [(_priority(j.contract_type, j.title), 1, it["published_at"] or "", it)
                for j, o in internal for it in [public_job(j, o)]]
-
-    if not sector.strip():  # external jobs carry no sector
-        recent = now() - timedelta(days=EXTERNAL_MAX_AGE_DAYS)
-        ext_stmt = select(ExternalJob).where(
-            ExternalJob.status == "active", func.coalesce(ExternalJob.posted_at, ExternalJob.fetched_at) >= recent)
-        if q.strip():
-            ext_like = f"%{q.strip()[:80]}%"
-            ext_stmt = ext_stmt.where(or_(ExternalJob.title.ilike(ext_like), ExternalJob.company_name.ilike(ext_like),
-                                          ExternalJob.description.ilike(ext_like),
-                                          func.cast(ExternalJob.skills, Text).ilike(ext_like)))
-        if city.strip():
-            ext_stmt = ext_stmt.where(ExternalJob.city.ilike(f"%{city.strip()[:60]}%"))
-        if remote in ("onsite", "hybrid", "remote"):
-            ext_stmt = ext_stmt.where(ExternalJob.remote == remote)
-        if contract:
-            ext_stmt = ext_stmt.where(ExternalJob.contract_type == contract)
-        for e in db.scalars(ext_stmt.limit(3000)).all():
-            it = public_external_job(e)
-            entries.append((_priority(e.contract_type, e.title), 0, it["published_at"] or "", it))
 
     entries.sort(key=lambda t: (t[0], t[1], t[2]), reverse=True)
     items = [t[3] for t in entries[(page - 1) * 20: page * 20]]
@@ -266,15 +248,9 @@ async def extract_cv(slug: str, request: Request, turnstile: str | None = Form(N
            "phone": profile.get("phone", "")}
 
 
-@router.post("/jobs/search-by-cv")
-async def search_by_cv(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
-    """Homepage 'Search by CV' mode: parse an uploaded CV in memory only (same three calls
-    candidate.upload_cv() makes: parsing.parse_document -> ai.extraction.extract_profile ->
-    ai.embeddings.embed) and rank published jobs against the resulting embedding, exactly like
-    mode=ai text search in search() above (same cosine_distance pattern, same sem_low-based
-    relevance cutoff). Nothing is persisted -- no Document row, no CandidateProfile -- same
-    reasoning as the guest-apply extract-cv endpoint above: this is a one-shot, account-less
-    lookup, not a profile."""
+async def _cv_embedding(request: Request, file: UploadFile):
+    """Parse an uploaded CV in memory only (parse -> extract profile -> embed) and return its embedding. Nothing is
+    persisted: no Document row, no CandidateProfile. Shared by both search-by-CV endpoints."""
     ip = client_ip(request)
     if not hit(f"search-cv:{ip}", 10, 3600):
         raise HTTPException(429, "Too many attempts, please retry later")
@@ -293,8 +269,14 @@ async def search_by_cv(request: Request, file: UploadFile = File(...), db: Sessi
     if parsed.quality == 0 and not parsed.text:
         raise HTTPException(422, "We could not read this document. Try a PDF or DOCX file.")
     profile, _degraded = extract_profile(parsed.text)
-    cv_emb = embed(profile_text(profile))
+    return embed(profile_text(profile))
 
+
+@router.post("/jobs/search-by-cv")
+async def search_by_cv(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Homepage 'Search by CV' mode: rank this platform's published jobs against an uploaded CV (same cosine
+    pattern and sem_low relevance cutoff as mode=ai text search in search() above)."""
+    cv_emb = await _cv_embedding(request, file)
     AI_MATCH_LIMIT = 20
     distance = JobVersion.embedding.cosine_distance(cv_emb)
     ai_max_distance = 1 - get_settings().sem_low
@@ -304,6 +286,61 @@ async def search_by_cv(request: Request, file: UploadFile = File(...), db: Sessi
             .order_by(distance).limit(AI_MATCH_LIMIT))
     rows = db.execute(stmt).all()
     return {"total": len(rows), "items": [public_job(j, o) for j, o in rows]}
+
+
+# ---------------------------------------------------------------- external jobs (a separate section)
+def _external_base():
+    recent = now() - timedelta(days=EXTERNAL_MAX_AGE_DAYS)
+    return select(ExternalJob).where(
+        ExternalJob.status == "active", func.coalesce(ExternalJob.posted_at, ExternalJob.fetched_at) >= recent)
+
+
+@router.get("/external-jobs")
+def search_external(q: str = "", city: str = "", remote: str = "", contract: str = "", page: int = 1,
+                    mode: str = "", db: Session = Depends(get_db)):
+    """Jobs found on other websites (linked out, never applied to here). Same search modes as /jobs:
+    keyword filters, or mode=ai (describe what you want; semantic match with the same relevance floor)."""
+    page = max(1, min(page, 500))
+    stmt = _external_base()
+    if city.strip():
+        stmt = stmt.where(ExternalJob.city.ilike(f"%{city.strip()[:60]}%"))
+    if remote in ("onsite", "hybrid", "remote"):
+        stmt = stmt.where(ExternalJob.remote == remote)
+    if contract:
+        stmt = stmt.where(ExternalJob.contract_type == contract)
+    if mode == "ai" and q.strip():
+        try:
+            query_emb = embed(q.strip()[:4000])
+        except RuntimeError:
+            log.warning("AI search unavailable (embedding service), falling back to keyword search", exc_info=True)
+            query_emb = None
+        if query_emb is not None:
+            st = get_settings()
+            floor = st.ai_search_min_cos if st.ai_search_min_cos is not None else st.sem_low
+            distance = ExternalJob.embedding.cosine_distance(query_emb)
+            rows = db.scalars(stmt.where(ExternalJob.embedding.is_not(None), distance <= 1 - floor)
+                              .order_by(distance).limit(20)).all()
+            return {"total": len(rows), "page": 1, "items": [public_external_job(e) for e in rows]}
+    if q.strip():
+        like = f"%{q.strip()[:80]}%"
+        stmt = stmt.where(or_(ExternalJob.title.ilike(like), ExternalJob.company_name.ilike(like),
+                              ExternalJob.description.ilike(like),
+                              func.cast(ExternalJob.skills, Text).ilike(like)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(func.coalesce(ExternalJob.posted_at, ExternalJob.fetched_at).desc())
+                      .offset((page - 1) * 20).limit(20)).all()
+    return {"total": total, "page": page, "items": [public_external_job(e) for e in rows]}
+
+
+@router.post("/external-jobs/search-by-cv")
+async def search_external_by_cv(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Same as /jobs/search-by-cv, ranked against external jobs instead."""
+    cv_emb = await _cv_embedding(request, file)
+    distance = ExternalJob.embedding.cosine_distance(cv_emb)
+    rows = db.scalars(_external_base().where(ExternalJob.embedding.is_not(None),
+                                             distance <= 1 - get_settings().sem_low)
+                      .order_by(distance).limit(20)).all()
+    return {"total": len(rows), "items": [public_external_job(e) for e in rows]}
 
 
 @router.post("/jobs/{slug}/apply")

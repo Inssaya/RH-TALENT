@@ -22,8 +22,13 @@ const PLACEHOLDERS: Record<Mode, string> = {
   filters: "Job title, skill or company",
 };
 
-export default function SearchBox() {
+// scope "external" = the separate External jobs section (jobs found on other sites, linked out); same three
+// modes, different endpoints and wording. Platform jobs and external jobs are never mixed in one result list.
+export default function SearchBox({ scope = "jobs" }: { scope?: "jobs" | "external" }) {
   const { t } = useApp();
+  const ext = scope === "external";
+  const listPath = ext ? "/external-jobs" : "/jobs";
+  const apiPath = ext ? "/public/external-jobs" : "/public/jobs";
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("ai");
   const [q, setQ] = useState("");
@@ -62,7 +67,7 @@ export default function SearchBox() {
       setAiStatus("loading");
       try {
         const qs = new URLSearchParams({ mode: "ai", q: query });
-        const data = await api<{ total: number; items: PublicJob[] }>(`/public/jobs?${qs}`);
+        const data = await api<{ total: number; items: PublicJob[] }>(`${apiPath}?${qs}`);
         setAiItems(data.items || []);
         setAiStatus("done");
       } catch {
@@ -70,7 +75,7 @@ export default function SearchBox() {
       }
     } else if (mode === "filters") {
       const qs = new URLSearchParams({ ...(q.trim() ? { q: q.trim() } : {}), ...(city.trim() ? { city: city.trim() } : {}) });
-      router.push(`/jobs?${qs}`);
+      router.push(`${listPath}?${qs}`);
     } else {
       if (!file) { setNote(t("Choose a CV file first.")); return; }
       setCvFileName(file.name);
@@ -78,7 +83,7 @@ export default function SearchBox() {
       try {
         const fd = new FormData();
         fd.set("file", file);
-        const data = await api<{ total: number; items: PublicJob[] }>("/public/jobs/search-by-cv", { method: "POST", body: fd });
+        const data = await api<{ total: number; items: PublicJob[] }>(`${apiPath}/search-by-cv`, { method: "POST", body: fd });
         setCvItems(data.items || []);
         setCvStatus("done");
       } catch {
@@ -104,7 +109,7 @@ export default function SearchBox() {
         ))}
       </div>
       <form onSubmit={submit} className="space-y-2 p-3 sm:p-4">
-        <p className="text-xs text-slate-500">{t(HINTS[mode])}</p>
+        <p className="text-xs text-slate-500">{t(HINTS[mode])}{ext && mode !== "filters" ? " " + t("Results are jobs from other websites.") : ""}</p>
         {mode === "cv" ? (
           <div className="flex items-center gap-2">
             <input ref={fileRef} type="file" className="input flex-1" accept=".pdf,.docx,.odt,.rtf,.txt,.png,.jpg,.jpeg,application/pdf,image/*"

@@ -93,3 +93,27 @@ def test_empty_ai_search_floor_in_env_means_unset():
     """.env.example ships `AI_SEARCH_MIN_COS=` (empty): it must not crash the app at startup."""
     assert Settings(ai_search_min_cos="").ai_search_min_cos is None
     assert Settings(ai_search_min_cos="0.45").ai_search_min_cos == 0.45
+
+
+def test_llm_kinds_allowlist_limits_which_features_may_call_the_model(monkeypatch):
+    from app.ai import llm
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "mistral_api_key", "k")
+    monkeypatch.setattr(get_settings(), "llm_kinds", "interview_generate, external_job_extract")
+    assert llm.kind_allowed("interview_generate") and not llm.kind_allowed("interview_eval")
+    assert llm.complete_json("interview_eval", "v", "s", "u") is None  # blocked before any network call
+    monkeypatch.setattr(get_settings(), "llm_kinds", "")
+    assert llm.kind_allowed("interview_eval")
+
+
+def test_extracted_external_job_fields_must_appear_in_the_source_text(monkeypatch):
+    from app.ai import external_jobs as ej
+    monkeypatch.setattr("app.ai.llm.complete_json", lambda *a, **k: {
+        "title": "Data Engineer", "company_name": "Google", "city": "Casablanca",
+        "skills": ["Python", "Kubernetes"], "description": "x"})
+    snippet = {"url": "https://example.org/j/1", "title": "Data Engineer - Acme",
+               "content": "Acme recrute un Data Engineer a Casablanca. Python, SQL."}
+    out = ej.extract_job(snippet)
+    assert out["title"] == "Data Engineer" and out["city"] == "Casablanca"
+    assert out["company_name"] is None            # "Google" is not in the text: invented, dropped
+    assert out["skills"] == ["Python"]            # "Kubernetes" is not in the text: dropped

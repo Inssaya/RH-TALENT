@@ -35,3 +35,25 @@ def test_ai_search_degrades_to_keyword_search_when_the_embedding_service_is_down
     r = TestClient(app).get("/api/public/jobs", params={"q": job["title"], "mode": "ai"})
     assert r.status_code == 200  # not a 500
     assert any(j["slug"] == job["slug"] for j in r.json()["items"])  # keyword match on the title still finds it
+
+
+def test_external_jobs_live_in_their_own_section(client):
+    from app.ai.embeddings import embed
+    from app.db import session_factory
+    from app.models import ExternalJob
+
+    tag = uuid.uuid4().hex[:8]
+    title = f"Zorblax Quantum Welder {tag}"
+    with session_factory()() as db:
+        db.add(ExternalJob(slug=f"ext-{tag}", title=title, company_name="Elsewhere Inc", city="Rabat",
+                           source_name="somesite.example", source_url=f"https://somesite.example/{tag}",
+                           dedup_key=uuid.uuid4().hex + uuid.uuid4().hex, embedding=embed(title)))
+        db.commit()
+    anon = TestClient(app)
+    # not in the platform's own list ...
+    assert not any(j["title"] == title for j in anon.get("/api/public/jobs", params={"q": title}).json()["items"])
+    # ... but found in the external section, by keyword and by description (AI) search
+    kw = anon.get("/api/public/external-jobs", params={"q": title}).json()["items"]
+    assert any(j["title"] == title and j["external_url"].endswith(tag) for j in kw)
+    ai = anon.get("/api/public/external-jobs", params={"q": title, "mode": "ai"}).json()["items"]
+    assert any(j["title"] == title for j in ai)

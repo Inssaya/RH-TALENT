@@ -103,3 +103,17 @@ def test_quote_verification_and_levels():
     assert ev.level(e) == "weak"  # the recruiter's rating wins
     e.flags = ["no_answer"]
     assert ev.level(e) == "none"
+
+
+def test_local_llm_questions_must_name_their_topic_or_fall_back_to_templates(monkeypatch):
+    from app.ai import interview as iv
+    gaps = [{"type": "skill", "id": "s1", "label": "PostgreSQL", "cv_state": "missing", "priority": 1}]
+    monkeypatch.setattr(iv, "extract_gaps", lambda d, f, limit=9: gaps)
+    monkeypatch.setattr(iv, "complete_json", lambda *a, **k: {"questions": [
+        {"n": 1, "text": "Tell me about your favourite holiday destination and why you went there?"}]})
+    qs, source = iv.build_questions("Backend Developer", {}, [], "en")
+    assert source == "template" and "PostgreSQL" in qs[0]["text"]
+    monkeypatch.setattr(iv, "complete_json", lambda *a, **k: {"questions": [
+        {"n": 1, "text": "Describe a project where you designed a PostgreSQL schema yourself and what you measured?"}]})
+    qs, source = iv.build_questions("Backend Developer", {}, [], "en")
+    assert source == "llm"

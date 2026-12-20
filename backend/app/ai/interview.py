@@ -6,6 +6,7 @@ added for comparability. Questions are generated from the JOB side only (gap lab
 to the LLM here. Without an LLM key the same gaps are turned into questions with fixed templates.
 """
 from .llm import complete_json
+from .textutil import fold
 
 PROMPT_VERSION = "interview_gen_v1"
 MAX_GAP_QUESTIONS = 9
@@ -71,7 +72,10 @@ def _llm_texts(job_title: str, gaps: list[dict], lang: str, org_id=None) -> dict
         except (KeyError, TypeError, ValueError):
             continue
         if 0 <= n < len(gaps) and 20 <= len(text) <= 600:
-            out[n] = text
+            # a weak model can drift off topic: the question must name something from its topic label
+            words = [w for w in fold(gaps[n]["label"]).split() if len(w) >= 4] or [fold(gaps[n]["label"])]
+            if any(w in fold(text) for w in words) and "?" in text:
+                out[n] = text
     return out
 
 

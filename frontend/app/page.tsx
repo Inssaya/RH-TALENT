@@ -41,7 +41,10 @@ export default async function Home() {
       <section>
         <div className="mb-4 flex items-end justify-between">
           <h2 className="h1">{t("Latest jobs")}</h2>
-          <Link href="/jobs" className="text-sm font-medium text-slate-900 underline hover:no-underline">{t("See all jobs")} →</Link>
+          <span className="flex items-center gap-4 text-sm font-medium">
+            <Link href="/external-jobs" className="text-slate-500 underline hover:no-underline">{t("External jobs")}</Link>
+            <Link href="/jobs" className="text-slate-900 underline hover:no-underline">{t("See all jobs")} →</Link>
+          </span>
         </div>
         {data && data.items.length > 0 ? (
           <div className="grid gap-3 sm:grid-cols-2">{data.items.slice(0, 8).map((j) => <JobCard key={j.slug} job={j} t={t} />)}</div>
