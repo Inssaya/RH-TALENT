@@ -1,0 +1,172 @@
+% =====================================================================
+\chapter{External jobs: scraping and web data}\label{ch:scraping}
+
+\section{Why a separate section}
+
+Candidates want more offers than the platform's own recruiters publish. Jobs found on
+other websites are therefore collected every day and shown in a separate
+\emph{External jobs} section: they can be searched by keywords, by description and by
+CV, and the card opens the original posting --- applications happen on the source
+site, never on TalentMatch.
+
+\section{Feasibility first}
+
+Before writing a scraper, each candidate site was checked for two things: whether
+\file{robots.txt} allows it, and whether the listings exist in the raw HTML (a site
+that renders them with JavaScript would need a headless browser).
+
+\begin{xltabular}{\textwidth}{@{}p{3.2cm} p{3.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily Site} & \textbf{\sffamily Result} & \textbf{\sffamily Reason} \\
+  \midrule\endhead
+  joblia.ma & \textcolor{good}{scraped daily} & Allowed; every offer page embeds a schema.org \code{JobPosting}. \\
+  stagiaires.ma & \textcolor{good}{scraped daily} & Same. Internship and first-job oriented. \\
+  ReKrute & \textcolor{warn}{not scraped} & Web application firewall and robots rules. \\
+  Emploi.ma & \textcolor{warn}{not scraped} & Cloudflare challenge. \\
+  MarocAnnonces & \textcolor{warn}{not scraped} & \code{Disallow} in robots.txt. \\
+  Anapec, Mjobs & \textcolor{ink2}{to retry} & Unreachable from the server's network. \\
+  \bottomrule
+  \caption{Feasibility check of the candidate sites (December 2026).}\label{tab:sites}
+\end{xltabular}
+
+\begin{decision}{Structured data first, a language model last}
+Offer pages already publish their data for search engines as JSON-LD. Reading that is
+free, exact and stable; a language model is used only for the web-search source, where
+results are free text --- and its output is grounded (Table~\ref{tab:llmkinds}).
+\end{decision}
+
+\section{The crawl}
+
+\begin{figure}[htbp]\centering
+  \scrapediagram
+  \caption{One site, one run. Known offers are only refreshed; only new ones are
+  fetched.}\label{fig:scrape}
+\end{figure}
+
+\begin{xltabular}{\textwidth}{@{}p{4.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily Rule} & \textbf{\sffamily Value and reason} \\
+  \midrule\endhead
+  robots.txt & Read and honoured, \emph{fail-closed}: unreadable means disallowed (absent means allowed, RFC 9309). \\
+  Identity & Honest User-Agent \code{TalentMatchBot/1.0 (student PFA project)}. \\
+  Politeness & At least 3 seconds between two requests to the same host; 20-second timeout. \\
+  Blocking & Gives up on 401, 403, 429 and on challenge pages, instead of insisting. \\
+  Volume & At most 150 new offers per site per run (a dial, not a target). \\
+  Time & Run budget 1,800 s; Celery soft/hard limits 2,400 / 2,700 s, well under the broker's redelivery delay. \\
+  Expired offers & Skipped when \code{validThrough} has passed. \\
+  \bottomrule
+  \caption{Crawl rules (\file{ai/scraping.py}, \file{ai/scrape\_runner.py}).}\label{tab:crawl}
+\end{xltabular}
+
+\section{Normalisation and deduplication}
+
+Contract types are mapped to one vocabulary (\emph{CDI} $\rightarrow$ permanent,
+\emph{Stage}, \emph{PFE} $\rightarrow$ internship, \ldots); URLs are cleaned of tracking
+parameters; descriptions are redacted of contact details. Two keys prevent duplicates:
+
+\begin{enumerate}
+  \item the SHA-256 of the cleaned URL --- the same page seen again;
+  \item a \emph{content key}, the hash of the folded \emph{title $|$ company $|$ city},
+        within 14 days --- the same offer posted on two sites appears once.
+\end{enumerate}
+
+An offer not seen for 30 days becomes \emph{expired}; the public list shows the last 60
+days, internships and AI/data offers first. Every saved offer is embedded, so the same AI
+search and search by CV work on external jobs.
+
+\section{Health and web search}
+
+Every run writes a \code{ScrapeRun} row (URLs found, already known, new, parsed, saved,
+merged duplicates, closed, pages without JSON-LD, blocked, expired). A run is marked
+\code{warn} when more than 20\% of fetched pages had no \code{JobPosting} or were
+blocked --- the signature of a changed site layout --- and the admin sees it. A third
+source, a web search API (Tavily, 13 fixed queries over Moroccan roles and cities),
+runs daily too, excluding the two scraped domains. At the time of writing the platform
+holds 921 external offers from 11 recorded runs.
+
+% =====================================================================
+\chapter{Data}\label{ch:datasets}
+
+\section{Where data lives}
+
+\begin{xltabular}{\textwidth}{@{}p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Store} & \textbf{\sffamily Content} \\
+  \midrule\endhead
+  PostgreSQL + pgvector & 27 tables; JSONB for drafts, profiles and score details; \code{vector(1024)} columns with HNSW indexes. \\
+  Private file storage & CV files and voice recordings (local volume or S3-compatible bucket), served only through authorised routes. \\
+  Redis & Task queue, model-response cache, rate-limit counters. \\
+  Model artefacts & bge-m3 weights in a volume (about 2.2 GB); the answer-quality model as versioned JSON in the repository. \\
+  \bottomrule
+  \caption{Data stores.}\label{tab:stores}
+\end{xltabular}
+
+\section{Datasets used}
+
+\begin{itemize}
+  \item \textbf{Demo data} (\code{tm seed-demo}): ten organisations with three jobs each
+        and generated candidates. Their application CVs are plain text, so for realistic
+        tests the platform also holds 115 PDF CVs.
+  \item \textbf{Evaluation bench} (\code{tm synth}, \code{tm eval}): synthetic
+        candidates whose relevance grade (0 to 3) is derived from their latent profile,
+        not from the scorer, so the evaluation is not circular.
+  \item \textbf{ML data}: 9,000 generated answers (kept in memory, not stored) and 36
+        hand-written ones.
+  \item \textbf{Web data}: external offers from the two scraped sites and the web search.
+\end{itemize}
+
+\section{Lifecycle}
+
+Applications to closed jobs are purged after 24 months; a data-subject erasure request
+is honoured within 30 days; erasing an application deletes its CV file and its voice
+recordings; a candidate can export everything held about them as JSON; the e-mail
+suppression list survives erasure, so an unsubscribed address is never written to again.
+
+% =====================================================================
+\chapter{Automation and e-mail}\label{ch:automation}
+
+\section{The schedule}
+
+\begin{figure}[htbp]\centering
+  \schedulediagram
+  \caption{One day of the \texttt{beat} scheduler (server time).}\label{fig:schedule}
+\end{figure}
+
+\begin{xltabular}{\textwidth}{@{}p{2.6cm} p{4.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily When} & \textbf{\sffamily Task} & \textbf{\sffamily Effect} \\
+  \midrule\endhead
+  every 60 s & \code{pending\_rejections} & Sends rejections whose undo window has passed. \\
+  every 60 s & \code{abandoned\_interviews} & Ends interviews whose page went silent and queues their rating. \\
+  03:17 & \code{retention} & Purges expired data. \\
+  04:00 & \code{pull\_external\_jobs} & Web search and grounded extraction. \\
+  04:30, 05:15 & \code{scrape\_site} & joblia.ma, then stagiaires.ma. \\
+  07:00 & \code{recruiter\_digest} & Daily e-mail to recruiters: new applications, what needs attention. \\
+  Monday 07:40 & \code{alerts} & Weekly matching jobs for candidates who opted in. \\
+  08:00 & \code{stale\_application\_nudges} & Reminders for applications waiting too long. \\
+  09:00 & \code{interview\_reminders} & Reminder when an interview expires within 48 hours. \\
+  on event & \code{process}, \code{rescore}, \code{evaluate\_interview}, \code{instant\_alerts} & Apply, weight change, interview end, job publication. \\
+  \bottomrule
+  \caption{Scheduled and event-driven tasks (\file{tasks.py}).}\label{tab:tasks}
+\end{xltabular}
+
+Tasks that are safe to repeat retry with exponential back-off (\code{process} three
+times, \code{evaluate\_interview} and \code{instant\_alerts} twice); the scraper uses
+hard time limits so a stuck run cannot be delivered twice.
+
+\section{E-mail rules}
+
+\begin{decision}{One entry point for every optional e-mail}
+\code{notifications.send\_optional(kind, key)} is the only way to send a non-essential
+e-mail. It checks the suppression list, writes a unique \code{(kind, key)} row first (so
+a retried task never sends twice), and adds a signed, non-expiring unsubscribe link and a
+\code{List-Unsubscribe} header. Transactional mail (verification, password reset,
+tracking link) is separate and always sent. Instant alerts go only to candidates whose
+score for the new job is at least 60, at most 100 per job.
+\end{decision}
+
+\begin{gotcha}{Without a mail server, nothing is delivered --- by design}
+In development \code{SMTP\_HOST} is empty, so mail goes to an in-memory outbox and is
+logged. This is why the candidate space shows every interview and every status itself:
+the platform must work even when no e-mail arrives.
+\end{gotcha}

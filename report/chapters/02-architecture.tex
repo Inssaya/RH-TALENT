@@ -1,0 +1,342 @@
+% =====================================================================
+\chapter{Architecture}\label{ch:arch}
+
+\section{The mental model}
+
+The whole system is eight containers behind one origin. A visitor's browser only
+ever talks to \texttt{caddy}; everything behind it lives on a private Docker network.
+
+\begin{figure}[htbp]\centering
+  \archdiagram
+  \caption{The deployment in full. Two paths matter: the synchronous one (browser,
+  caddy, web or api, database) where a person waits, and the asynchronous one (api
+  enqueues, worker executes) where nobody does.}\label{fig:arch}
+\end{figure}
+
+\begin{decision}{One origin, two applications}
+The interface (Next.js) and the API (FastAPI) are separate processes, but Caddy
+publishes them under one host name: \code{/api/*} goes to the API, everything else
+to the web server. The browser therefore never makes a cross-origin request, the
+session cookie is \code{HttpOnly} and \code{SameSite=Lax}, and there is no CORS
+configuration to get wrong in production. Server-rendered pages reach the API on the
+internal network (\code{API\_INTERNAL\_URL}), never through the public address.
+\end{decision}
+
+\begin{decision}{The language model and the embedding model are not the same service}
+Text embeddings (bge-m3) run in their own container, loaded once and shared by the
+API and the worker, because the model needs about 2.2 GB of RAM per copy and there
+are several API and worker processes. Language models are reached over HTTP through
+one OpenAI-compatible client, so the provider (local Ollama today, Mistral planned)
+is a setting, not code.
+\end{decision}
+
+\section{Request lifecycle}
+
+A request travels top to bottom through clearly separated layers. The value of the
+separation is that each layer can be reasoned about --- and tested --- alone.
+
+\begin{figure}[htbp]\centering
+  \layersdiagram
+  \caption{The backend layers. A router never computes a score, and the scoring code
+  never knows about HTTP.}\label{fig:layers}
+\end{figure}
+
+\section{Technology choices and why}
+
+\begin{xltabular}{\textwidth}{@{}l p{3.1cm} X@{}}
+  \toprule
+  \textbf{\sffamily Concern} & \textbf{\sffamily Choice} & \textbf{\sffamily Reasoning} \\
+  \midrule\endhead
+  API & FastAPI, Pydantic & Type hints become validation and an OpenAPI document; dependencies express access rules in the signature. \\
+  ORM, migrations & SQLAlchemy 2, Alembic & Typed models; migrations run automatically at container start, so code and schema cannot drift. \\
+  Database & PostgreSQL 16 + pgvector & Relational data and vector search in one system, with HNSW indexes; no second database to operate. \\
+  Background work & Celery 5 + Redis 7 & Scoring, interview rating, scraping and e-mails must not block a request; \code{beat} is the clock. \\
+  Front end & Next.js 15, React 19, TypeScript, Tailwind 4 & Public pages rendered on the server (fast, indexable); dashboards as client components. \\
+  Embeddings & BAAI bge-m3 (sentence-transformers, CPU) & Multilingual: a French CV and an English job land in the same space. \\
+  Speech-to-text & OpenAI Whisper (\code{whisper-1}) & Accurate in French and English; only the recording is sent. \\
+  Text-to-speech & Browser speech synthesis & Free, instant, no audio leaves the browser. \\
+  Language model & OpenAI-compatible client; local Ollama (phi3) & Provider-neutral; per-feature allowlist; grounded outputs. \\
+  ML & scikit-learn (training), numpy (inference) & A small, auditable model exported as JSON; no heavy runtime in the API. \\
+  Documents & PyMuPDF, python-docx, rapidfuzz & Text extraction and fuzzy verification of quotes. \\
+  Scraping & httpx, BeautifulSoup & Polite HTTP with robots.txt; schema.org JSON-LD parsing. \\
+  Proxy & Caddy 2 & Automatic HTTPS, one origin, compression, upload limit. \\
+  Packaging & Docker Compose & One command; the same stack on any machine. \\
+  \bottomrule
+  \caption{Technology choices and the reasoning behind each.}\label{tab:tech}
+\end{xltabular}
+
+\section{Repository layout}
+
+\begin{lstlisting}[language={}]
+pfa5/
+|- docker-compose.yml     # caddy, web, api, embed, worker, beat, db, redis (+ clamav)
+|- Caddyfile              # /api/* -> api, everything else -> web
+|- .env / .env.example    # every setting; the real .env is never committed
+|- embed/                 # the bge-m3 micro-service (FastAPI + sentence-transformers)
+|- backend/
+|  |- alembic/versions/   # 9 migrations, applied at start
+|  |- app/
+|  |  |- main.py config.py db.py models.py schemas.py deps.py security.py
+|  |  |- services.py            # application pipeline, decisions, GDPR
+|  |  |- interview_service.py   # interview orchestration
+|  |  |- notifications.py       # optional e-mail with suppression list
+|  |  |- tasks.py               # Celery tasks + the beat schedule
+|  |  |- cli.py                 # `python -m app.cli ...` maintenance commands
+|  |  |- routers/               # auth, candidate, jobs (recruiter), public, admin, assistant,
+|  |  |                         # interview_api (mounted twice)
+|  |  |- ai/                    # parsing, extraction, guard, skills, scoring, shortlist,
+|  |  |                         # embeddings, llm, speech, interview*, scraping, external_jobs
+|  |  |- ml/                    # dataset, features, train, evaluate, inference, models/*.json
+|  |- tests/                    # 15 files, run against a real PostgreSQL test database
+|- frontend/
+|  |- app/                      # one folder = one page (App Router), 36 pages
+|  |- components/               # AppShell, Chrome, PublicNav, JobCard, InterviewRoom, ...
+|  |- lib/                      # api client, i18n, labels, server-side session
+|- report/                      # this document
+\end{lstlisting}
+
+\begin{xltabular}{\textwidth}{@{}p{4.2cm} X@{}}
+  \toprule
+  \textbf{\sffamily To change\ldots} & \textbf{\sffamily Touch} \\
+  \midrule\endhead
+  A stored field & \file{models.py} $\rightarrow$ a migration $\rightarrow$ the router's JSON $\rightarrow$ the page \\
+  An endpoint & a router file; take \code{OrgContext} / \code{candidate} / \code{current\_user} in the signature \\
+  How a score is computed & \file{ai/scoring.py} (formula) and \file{ai/shortlist.py} (policy) \\
+  Which feature may call a model & \code{LLM\_KINDS} in \file{.env}, no code \\
+  A scheduled job & \code{beat\_schedule} in \file{tasks.py} \\
+  Look and feel & \file{frontend/app/globals.css} (tokens) and \file{components/layout.tsx} \\
+  \bottomrule
+  \caption{Where to make a given change. This table is the fastest route into the codebase.}\label{tab:where}
+\end{xltabular}
+
+% =====================================================================
+\chapter{Data model}\label{ch:data}
+
+\section{The entity graph}
+
+Twenty-seven tables, grouped around one central object: the \code{Application},
+which links a person (\code{Applicant}) to a \code{Job}, carries a frozen snapshot of
+the extracted profile, and owns at most one \code{Score} and one \code{Interview}.
+
+\begin{figure}[htbp]\centering
+  \erdiagram
+  \caption{The main entities. Highlighted: the objects the AI writes to. External jobs
+  live in their own table, on purpose.}\label{fig:er}
+\end{figure}
+
+\section{The decisions that shape everything else}
+
+\begin{decision}{Jobs are versioned, and a score remembers which version it used}
+Editing a published job creates a new \code{JobVersion} (its draft as JSON, plus its
+own vector). A score records \code{job\_version}, so changing a requirement never
+silently re-labels old evaluations; the recruiter re-scores explicitly.
+\end{decision}
+
+\begin{decision}{An application freezes the profile it was judged on}
+\code{Application.profile} is a snapshot taken at scoring time, separate from the
+candidate's live \code{CandidateProfile}. If the candidate later edits their profile,
+the recruiter still sees what the score was computed from.
+\end{decision}
+
+\begin{decision}{External jobs are a separate table, never a kind of Job}
+Jobs found on other websites live in \code{ExternalJob}. They have no applications,
+no scores and no recruiter, and they must never appear in a recruiter dashboard or in
+the platform's own list. A flag on \code{Job} would have required every query in the
+code base to remember a filter; a separate table makes the mistake impossible.
+\end{decision}
+
+\begin{decision}{The audit log is a hash chain}
+Each \code{AuditEvent} stores the hash of the previous one, under a PostgreSQL advisory
+lock that serialises the chain. Editing or deleting any past row breaks every hash
+after it; \code{GET /admin/audit/verify} recomputes the chain and reports the break.
+\end{decision}
+
+\section{Field reference: the objects the AI writes}
+
+\begin{xltabular}{\textwidth}{@{}p{3.6cm} p{2.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Field} & \textbf{\sffamily Type} & \textbf{\sffamily Meaning} \\
+  \midrule\endhead
+  \multicolumn{3}{@{}l}{\textbf{\sffamily Score}} \\
+  \code{total} & float 0--100 & The weighted sum shown to the recruiter. \\
+  \code{subscores} & JSON & The seven sub-scores in [0, 1]. \\
+  \code{detail} & JSON & Skills table, requirements with verified quotes, experience years, cosine, knock-outs, counterfactuals, interview block. \\
+  \code{cv\_total}, \code{interview\_total} & float & The CV-only baseline and the interview's own total, so the hybrid is idempotent. \\
+  \code{flags} & JSON & \code{possible\_duplicate}, \code{injection\_suspected}, \code{rule\_based\_assessment}, \ldots \\
+  \code{provisional} & bool & Computed in degraded mode (no model): shown, but kept out of the shortlist. \\
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{\sffamily Interview}} \\
+  \code{status} & text & invited, started, completed, evaluated, expired. \\
+  \code{current\_index} & int & The question being answered: the server shows only this one. \\
+  \code{last\_seen\_at} & timestamp & Last heartbeat from the interview page. \\
+  \code{ended\_reason} & text & \code{submitted} or \code{left}. \\
+  \code{consent\_interview}, \code{consent\_training} & bool & Two separate consents; the second is optional. \\
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{\sffamily InterviewAnswer}} \\
+  \code{text} & text & Typed answer, or the (editable) transcript of a spoken one. \\
+  \code{input\_mode} & text & \code{text} or \code{voice}. \\
+  \code{audio\_key}, \code{audio\_mime}, \code{audio\_seconds} & text, float & Where the recording is stored privately, its format and length. \\
+  \bottomrule
+  \caption{The fields written by the AI pipeline. The full dictionary is in Appendix~\ref{app:data}.}\label{tab:fields}
+\end{xltabular}
+
+\section{Migrations}
+
+Nine Alembic migrations, from the initial schema to the voice interview:
+\code{0001} initial schema, \code{0002} e-mail verification, \code{0003} pending TOTP
+secret, \code{0004} password-change time, external jobs, \code{0006} scraper runs and
+last-seen, \code{0007} AI interview, \code{0008} e-mail automation, \code{0009} voice
+answers and one-question-at-a-time state. The API container runs
+\code{alembic upgrade head} at start (\code{RUN\_MIGRATIONS=1}).
+
+\begin{gotcha}{Changing \file{models.py} without a migration}
+The ORM then describes a column the database does not have, and the failure appears
+at query time on one endpoint rather than at start-up. Every model change ships with
+its migration, and the test database is rebuilt from the models on every run.
+\end{gotcha}
+
+% =====================================================================
+\chapter{The backend}\label{ch:backend}
+
+\section{Entry point and configuration}
+
+\file{main.py} creates the FastAPI application, mounts one router per area under
+\code{/api}, adds the security middleware and exposes \code{/api/health}. Every tunable
+lives in \file{config.py} (pydantic-settings) and is read from the environment:
+nothing behavioural is hard-coded, so changing how the system runs is an \file{.env}
+change. Appendix~\ref{app:env} lists every variable.
+
+\begin{gotcha}{No inline comments in \file{.env}}
+Docker Compose reads \code{KEY=value  \# comment} literally: the comment becomes part
+of the value. Comments go on their own line. An empty value that a setting parses as
+a number (\code{AI\_SEARCH\_MIN\_COS=}) used to crash start-up; it now means ``unset''.
+\end{gotcha}
+
+\section{Authentication and authorisation}\label{sec:auth}
+
+\begin{itemize}
+  \item Passwords hashed with argon2; sessions in a signed \code{HttpOnly} cookie;
+        optional TOTP two-factor for every role; changing a password signs out every
+        other session.
+  \item Guests (candidates without an account) reach their application and interview
+        through a \textbf{magic link}: a signed token bound to one application, stored
+        only as a hash, valid 30 days.
+  \item Access is decided by the endpoint's signature: a parameter
+        \code{OrgContext = Depends(org\_context)} makes it a recruiter endpoint scoped to
+        one organization; \code{Depends(candidate)} a candidate endpoint; no dependency
+        means public, and rate-limited.
+\end{itemize}
+
+\begin{decision}{Authorisation by signature, not by check}
+A forgotten \code{if user.role != ...} at the top of a handler ships an endpoint
+unprotected, and nothing detects it. Here, omitting the dependency means the handler
+has no user and no organization at all, which is immediately visible in the code.
+\end{decision}
+
+\section{The HTTP surface}
+
+About one hundred endpoints in seven router files.
+
+\begin{xltabular}{\textwidth}{@{}p{3.4cm} p{3.3cm} X@{}}
+  \toprule
+  \textbf{\sffamily File} & \textbf{\sffamily Prefix} & \textbf{\sffamily Responsibility} \\
+  \midrule\endhead
+  \file{auth.py} & \code{/api/auth}, \code{/api/org} & Register, verify, login, password, TOTP; organization and members. \\
+  \file{public.py} & \code{/api/public} & Job search (keywords, AI, by CV), companies, external jobs, guest apply, tracking link, unsubscribe. \\
+  \file{interview\_api.py} & mounted twice & The candidate interview: under the tracking link and in the candidate space. \\
+  \file{candidate.py} & \code{/api/candidate} & Profile from CV, recommendations, one-click apply, applications with timeline, stats, export, erase. \\
+  \file{jobs.py} & \code{/api} & Recruiter: jobs, versions, policy, weights, blind mode, shortlist, inbox, decisions, interview invite and rating, audio, analytics, talents. \\
+  \file{admin.py} & \code{/api/admin} & Statistics, moderation, data requests, audit and its verification, AI supervision, sources, ML model card. \\
+  \file{assistant.py} & \code{/api/assistant} & The recruiter assistant (tool-calling, read-only). \\
+  \bottomrule
+  \caption{Router files and what each owns. The full list is in Appendix~\ref{app:api}.}\label{tab:routers}
+\end{xltabular}
+
+\begin{decision}{The interview routes are written once and mounted twice}
+\file{routers/interview\_api.py} defines the interview endpoints once
+(\code{view}, \code{start}, \code{ping}, \code{answer}, \code{voice}, \code{next},
+\code{leave}) and a function \code{mount(router, prefix, resolve)} attaches them to a
+router. The tracking-link router resolves the application from the token, the
+candidate router from the session. The two entry points therefore cannot drift apart:
+a rule added for one exists for the other.
+\end{decision}
+
+\section{The application lifecycle}
+
+\begin{figure}[htbp]\centering
+  \appstatediagram
+  \caption{Application statuses. The system only proposes the shortlist; every other
+  move is a person's decision, written to \code{ApplicationEvent} with its author.}\label{fig:states}
+\end{figure}
+
+\begin{decision}{Rejection has a delay and an undo}
+A rejection is first \emph{pending}: the candidate is told only when the undo window
+(\code{REJECT\_UNDO\_MINUTES}) has passed, checked every minute by a scheduled task.
+A mis-click therefore never reaches a candidate's inbox. A candidate who asked for a
+human review cannot be rejected in a batch.
+\end{decision}
+
+\section{What the candidate sees}
+
+Candidates see their own vocabulary, not the recruiter's:
+\code{in\_review}, \code{interview}, \code{offer}, \code{retained} (hired),
+\code{not\_retained}, \code{withdrawn}. Internal states such as ``AI shortlist'' are
+never shown, so a candidate cannot infer a ranking. Each application has a timeline
+built from \code{ApplicationEvent} and the interview timestamps; a rejection only
+appears once it is final.
+
+% =====================================================================
+\chapter{The front end}\label{ch:frontend}
+
+Next.js 15 (App Router) with React 19, TypeScript and Tailwind CSS 4. Public pages
+are server components; dashboards are client components guarded by
+\code{useGuard(role)}, while the server enforces the same rule independently.
+
+\section{One navigation per person}
+
+\begin{decision}{Signed-in users always get the sidebar; visitors always get the top bar}
+An early version switched between a horizontal bar (public pages) and per-section
+bars (dashboards), so a signed-in candidate opening ``Jobs'' from their space suddenly
+saw a different navigation. The frame is now chosen once, by \file{components/Chrome.tsx}:
+anyone signed in gets the sidebar (\file{AppShell.tsx}) on \emph{every} page, public
+ones included; a visitor gets the top bar and footer. The sidebar stays down to 768 px.
+\end{decision}
+
+\begin{gotcha}{The navigation jumped on every page load}
+The session used to be fetched by the browser after the page arrived, so the first
+paint had no navigation and the bar appeared a moment later, pushing the content.
+The root layout now reads the session cookie on the server
+(\code{getSessionUser()}) and passes the user to the client provider, so the first
+paint already has the right bar.
+\end{gotcha}
+
+\section{Screens}
+
+\begin{xltabular}{\textwidth}{@{}p{5.2cm} p{1.7cm} X@{}}
+  \toprule
+  \textbf{\sffamily Page} & \textbf{\sffamily Role} & \textbf{\sffamily Purpose} \\
+  \midrule\endhead
+  \file{/}, \file{/jobs}, \file{/jobs/[slug]} & all & Search box (AI, by CV, filters); job list with a filter column; job detail with apply panel. \\
+  \file{/external-jobs} & all & Jobs from other websites: description search, search by CV, filters. \\
+  \file{/companies}, \file{/companies/[slug]} & all & Organizations hiring now, and each one's open jobs. \\
+  \file{/track/[token]}, \file{.../interview} & guest & Private application page and the interview, without an account. \\
+  \file{/candidate} & candidate & Overview: counters (applications, interviews, offers, selected, not selected), recommendations. \\
+  \file{/candidate/applications}, \file{[id]} & candidate & Filterable list; detail with status, timeline, interview status, explanation. \\
+  \file{/candidate/interviews} & candidate & Every interview with its Start button. \\
+  \file{/candidate/profile}, \file{privacy} & candidate & CV upload and extracted profile; export and erasure. \\
+  \file{/recruiter}, \file{jobs/new}, \file{jobs/[id]} & recruiter & Job posts, five-channel creation, shortlist and settings. \\
+  \file{/recruiter/applications}, \file{[id]} & recruiter & Inbox across jobs; application with evidence, decision and interview panel. \\
+  \file{/admin} & admin & Moderation, requests, audit, AI supervision, sources, ML model. \\
+  \bottomrule
+  \caption{Main screens (36 pages in total, including legal, account and help pages).}\label{tab:screens}
+\end{xltabular}
+
+\section{Design system}
+
+Design tokens are Tailwind utilities defined once in \file{globals.css}: buttons
+(\code{btn-primary}, \code{btn-secondary}, \code{btn-ghost}), surfaces (\code{card},
+\code{panel}), inputs with a visible focus ring, table cells (\code{th}, \code{td}) and
+a type scale (\code{h1}, \code{h2}, \code{muted}, \code{eyebrow}). Every page starts
+with the same \code{PageHeader} (title, one-line explanation, primary actions), and
+empty lists use one \code{EmptyState}. The brand colour is a single shared token, and
+companies appear by name only --- there are no logos anywhere.

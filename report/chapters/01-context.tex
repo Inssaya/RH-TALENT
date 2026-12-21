@@ -1,0 +1,203 @@
+% =====================================================================
+\chapter{About this document}
+
+\section{Purpose}
+
+This is the engineering reference for TalentMatch, an AI recruitment platform
+built as our \emph{Projet de Fin d'Ann\'ee}. It documents what the system does,
+how it is built, and --- the part that matters most for anyone who inherits it
+--- \emph{why} each significant decision was made. A design whose reasoning is
+lost gets undone by the next person who finds it inconvenient.
+
+The platform covers the whole hiring loop: a recruiter writes a job post,
+candidates find it (by keywords, by describing what they want, or by uploading
+a CV), apply, are scored by a transparent formula, may be invited to a
+voice-to-voice AI interview, and follow every step from their own space. Jobs
+found on other websites are collected by scrapers and shown in a separate
+section. The guiding rule is stated once here and applied everywhere:
+\textbf{the AI sorts, matches and explains; a person decides.}
+
+\section{Who this is for}
+
+\textbf{A jury member or teacher.} Chapter~\ref{ch:context} gives the problem and
+the requirements, Chapter~\ref{ch:arch} the architecture in one figure, and
+Chapters~\ref{ch:ai} to~\ref{ch:ml} the AI and machine-learning work with the
+measured results and their limits.
+
+\textbf{A developer taking over the code.} Read Chapters~\ref{ch:arch}
+to~\ref{ch:frontend} in order, then use the rest as reference. Appendix~\ref{app:api}
+lists every endpoint and Appendix~\ref{app:env} every setting.
+
+\textbf{An engineer operating the deployment.} Chapter~\ref{ch:deploy} is
+self-contained: start, configure, rebuild, back up, and what went wrong on a
+small machine.
+
+\section{How to read the conventions}
+
+Two kinds of aside appear throughout. They are the load-bearing parts of this
+document --- if you read nothing else, read these.
+
+\begin{decision}{Design decision}
+Marks a choice that was made deliberately, with the alternative that was
+rejected and the reason. Changing something described in one of these boxes
+has consequences elsewhere; the box says where to look.
+\end{decision}
+
+\begin{gotcha}{Trap}
+Marks something that has already caused a defect, or will if handled naively.
+These are written from incidents that happened during the project, not from
+imagination.
+\end{gotcha}
+
+File paths appear as \file{backend/app/ai/scoring.py}, identifiers and settings
+as \code{LLM\_KINDS}.
+
+\section{Document status and honesty about numbers}
+
+The system runs end to end on a single machine with Docker Compose. Every number
+in this report was measured on that running system between November and
+December 2026. Two families of numbers must not be confused:
+
+\begin{itemize}
+  \item \textbf{Measured on real behaviour}: test results, timings, the
+        transcription of a spoken answer, scraper volumes, the extraction of a
+        real CV.
+  \item \textbf{Measured on synthetic data}: the answer-quality model's accuracy
+        and the ranking benchmark. These validate that the method and the
+        measuring apparatus work; they are \emph{not} a prediction of accuracy on
+        real candidates. The text says so next to each of them.
+\end{itemize}
+
+% =====================================================================
+\chapter{Context and requirements}\label{ch:context}
+
+\section{Recruitment before the platform}
+
+A small or medium company hiring in Morocco typically posts the same offer on
+several job sites and receives CVs by e-mail. Someone reads them one by one, in
+arrival order, and builds a shortlist from memory. Three consequences follow,
+and they compound.
+
+\textbf{Order decides more than merit.} When a recruiter has two hundred CVs and
+one afternoon, the strong CV that arrives on day five may never be read
+carefully. Nothing in the process ranks the pile.
+
+\textbf{Decisions are unexplained.} A shortlist built by feel leaves no trace of
+\emph{why} one candidate was kept and another dropped. Nobody can check it,
+including the person who made it, and a candidate who asks receives nothing.
+
+\textbf{Candidates are left in silence.} Most applicants never hear back. They
+do not know whether their CV was read, what was missing, or whether to keep
+waiting.
+
+\begin{figure}[htbp]\centering
+  \asisdiagram
+  \caption{Recruitment before the platform. Each weakness is a property of the
+  chain, not of the people following it.}\label{fig:asis}
+\end{figure}
+
+\begin{decision}{Why not simply ``add AI'' to the inbox}
+A model that reads CVs and outputs a ranking fixes the first problem and makes
+the second worse: the decision becomes faster \emph{and} less explainable, and a
+prompt hidden in a CV can push a candidate up. The platform therefore keeps the
+model away from the number. Models extract facts and propose wording; a
+deterministic formula computes the score; every fact used is checked against the
+document; a person makes every decision.
+\end{decision}
+
+\section{Objectives}
+
+\begin{enumerate}
+  \item \textbf{Rank every application, the same way, immediately.} Each CV is
+        scored against the job's own requirements within seconds of arriving.
+  \item \textbf{Explain every score.} Requirement by requirement, with the
+        sentence of the CV that supports it, and what would raise the score.
+  \item \textbf{Never reject automatically.} The AI moves applications between
+        ``new'' and ``AI shortlist'' only; everything else is a recruiter's click.
+  \item \textbf{Close the gaps a CV leaves open.} A recruiter can invite a
+        candidate to a short voice interview whose questions come from what the
+        CV did not make clear.
+  \item \textbf{Keep candidates informed.} Every candidate sees where each
+        application stands, their interviews, and any offer --- from their own
+        space, without depending on e-mail.
+  \item \textbf{Bring more jobs to candidates.} Offers from other Moroccan job
+        sites are collected daily, kept separate, and searchable the same way.
+  \item \textbf{Respect personal data.} Consent, export, erasure, retention and
+        an audit log that cannot be edited silently.
+\end{enumerate}
+
+\section{Actors and rights}
+
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\textwidth}{@{}l X X X X@{}}
+  \toprule
+  \textbf{\sffamily Capability} & \textbf{\sffamily Visitor} & \textbf{\sffamily Candidate} & \textbf{\sffamily Recruiter} & \textbf{\sffamily Admin} \\
+  \midrule
+  Search jobs (keywords, AI, by CV) & Yes & Yes & Yes & Yes \\
+  Browse external jobs, companies & Yes & Yes & Yes & Yes \\
+  Apply to a job & As guest & One click & No & No \\
+  Track an application & Private link & Own space & --- & --- \\
+  Take an AI interview & Private link & Own space & --- & --- \\
+  Profile from CV, alerts, recommendations & No & Yes & No & No \\
+  Export / erase own data & Via link & Yes & --- & --- \\
+  Write and publish jobs & No & No & Own organization & Moderate \\
+  See applications, scores, evidence & No & No & Own organization & No \\
+  Decide (contact, interview, offer, reject) & No & No & Yes (audited) & No \\
+  Invite to an AI interview, rate answers & No & No & Yes & No \\
+  Organizations, data requests, audit log & No & No & No & Yes \\
+  \bottomrule
+\end{tabularx}
+\caption{Rights by role. Enforced on the server by a dependency on each endpoint
+(Section~\ref{sec:auth}); the interface only decides what to draw.}\label{tab:rights}
+\end{table}
+
+\begin{decision}{A recruiter only ever sees their own organization}
+Every recruiter query starts from an \code{OrgContext} resolved from the session.
+An application, job or interview that belongs to another organization answers
+\code{404}, not \code{403}: the endpoint does not even confirm that the id exists.
+\end{decision}
+
+\section{Functional requirements}
+
+\begin{xltabular}{\textwidth}{@{}l p{4.2cm} X@{}}
+  \toprule
+  \textbf{\sffamily Ref} & \textbf{\sffamily Requirement} & \textbf{\sffamily Notes} \\
+  \midrule\endhead
+  FR-01 & Job creation by five channels & Chat, voice dictation, pasted text, file, form --- all end in one validated draft. \\
+  FR-02 & CV parsing and profile extraction & PDF, DOCX, ODT, RTF, TXT, images; rules or a model, every fact anchored in the text. \\
+  FR-03 & Transparent score & Seven weighted sub-scores, adjustable per job, with knock-out criteria. \\
+  FR-04 & Explained shortlist & Policy per job (top N, threshold, both); review lane; snapshots with diff. \\
+  FR-05 & Human decisions only & Status machine, rejection reasons, undo window, blind mode. \\
+  FR-06 & Semantic search & Describe what you want; search by CV; cross-language. \\
+  FR-07 & Recommendations and alerts & ``For you'' list, weekly and instant alerts, opt-in. \\
+  FR-08 & AI interview & Recruiter-triggered, questions from CV gaps, English or French. \\
+  FR-09 & Voice to voice & Questions read aloud; spoken answers transcribed and kept; typing allowed. \\
+  FR-10 & One question at a time & No going back; leaving the page ends the interview. \\
+  FR-11 & Interview effect on score & Capped weight (0.20), never lowers the CV score, recruiter confirms. \\
+  FR-12 & Answer-quality model & A trained classifier as a second opinion, measured and visible. \\
+  FR-13 & Candidate space & Counters, filterable applications, timeline, interviews page. \\
+  FR-14 & External jobs & Daily scraping and web search, separate table and section, linked out. \\
+  FR-15 & E-mail automation & Digest, reminders, alerts; unsubscribe and suppression list. \\
+  FR-16 & GDPR & Consent, export, erasure, retention, hash-chained audit log. \\
+  FR-17 & Administration & Moderation, data requests, model supervision, scraper health. \\
+  \bottomrule
+  \caption{Functional requirements.}\label{tab:fr}
+\end{xltabular}
+
+\section{Non-functional requirements}
+
+\begin{xltabular}{\textwidth}{@{}l p{4.2cm} X@{}}
+  \toprule
+  \textbf{\sffamily Ref} & \textbf{\sffamily Requirement} & \textbf{\sffamily How it is met} \\
+  \midrule\endhead
+  NFR-01 & Explainable and reproducible & The score is a formula; model output only enters it after verification. \\
+  NFR-02 & Works without a language model & Every model call has a deterministic fallback (``degraded mode''). \\
+  NFR-03 & Resistant to prompt injection & Injection patterns stripped and flagged; quotes verified; model never produces the number. \\
+  NFR-04 & Personal data minimised & No photo, birth date or nationality used; PII redacted before any external call. \\
+  NFR-05 & Runs on one laptop & 8 containers within about 6 GB of Docker memory, CPU only. \\
+  NFR-06 & Responsive candidate path & Applying returns immediately; scoring runs in a background worker. \\
+  NFR-07 & Cost control & Paid APIs used only where measured worth it, behind a per-feature allowlist. \\
+  NFR-08 & Single-command deployment & \code{docker compose up -d --build}; migrations run at start. \\
+  \bottomrule
+  \caption{Non-functional requirements.}\label{tab:nfr}
+\end{xltabular}

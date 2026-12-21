@@ -1,0 +1,136 @@
+% =====================================================================
+%  TalentMatch --- AI recruitment platform with explainable screening
+%  DETAILED TECHNICAL REPORT (PFA) --- English
+%  Yassine Sinif & El Mehdi Benali --- EMSI
+%
+%  Build:  tectonic -X compile main-en.tex
+%     or:  latexmk -pdf main-en.tex        (TeX Live / MiKTeX)
+%     or:  upload the report/ folder to Overleaf, main file main-en.tex
+%  Layout lives in preamble.tex, diagrams in diagrams.tex (TikZ),
+%  chapters in chapters/. Screenshots in ./figures/ --- a missing one
+%  degrades to a labelled frame, so the document always compiles.
+% =====================================================================
+\documentclass[11pt,a4paper,openany]{report}
+\usepackage[english]{babel}
+\input{preamble}
+\input{diagrams}
+
+\newcommand{\figmissing}{screenshot to add}
+
+\begin{document}
+
+% ===================================================================== cover
+\thispagestyle{empty}
+\coverbackdrop
+
+\vspace*{1.0cm}
+\noindent\tmmark[22pt]
+
+\vspace{4.2cm}
+\noindent{\sffamily\bfseries\fontsize{30}{36}\selectfont\color{ink}
+AI Recruitment Platform\\[2pt] with Explainable Screening\par}
+
+\vspace{0.8cm}
+\noindent\curverule[accent]{7.2}
+
+\vspace{0.75cm}
+\noindent{\sffamily\LARGE\color{ink2}Detailed technical report\par}
+
+\vspace{0.4cm}
+\noindent{\sffamily\normalsize\color{ink3}
+Architecture, AI and ML pipeline, voice interview, scraping,\\[3pt]
+automation, testing, deployment --- and the reasoning behind the decisions\par}
+
+\vfill
+
+\noindent
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+  \inforow{Prepared by}{\textbf{Yassine Sinif} \& \textbf{El Mehdi Benali}}
+  \inforow{Project type}{Projet de Fin d'Ann\'ee (PFA)}
+  \inforow{Supervised by}{[Supervisor name, title]}
+  \inforow{Academic institution}{EMSI --- \'Ecole Marocaine des Sciences de l'Ing\'enieur}
+  \inforow{Academic year}{2026 -- 2027}
+  \inforow{Period}{9 November --- 21 December 2026}
+\end{tabularx}
+
+\vspace{0.8cm}
+\noindent\textcolor{rule}{\rule{\textwidth}{0.5pt}}
+\vspace{0.3cm}
+
+\noindent{\footnotesize\sffamily\color{ink3}
+Every figure quoted in this report was measured on the running system; where a number comes from synthetic data, the text says so next to it.\par}
+
+\clearpage
+
+% ============================================================== front matter
+\pagenumbering{roman}
+\setcounter{page}{1}
+\pagestyle{frontmatter}
+
+\noindent{\sffamily\Large\bfseries\color{ink}Contents\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{4.5}\par
+\vspace{0.5cm}
+{\hypersetup{linkcolor=ink}\makeatletter\@starttoc{toc}\makeatother}
+
+\clearpage
+\thispagestyle{frontmatter}
+\noindent{\sffamily\Large\bfseries\color{ink}Figures\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{3.2}\par
+\vspace{0.5cm}
+{\hypersetup{linkcolor=ink}\makeatletter\@starttoc{lof}\makeatother}
+
+\clearpage
+\thispagestyle{frontmatter}
+\noindent{\sffamily\Large\bfseries\color{ink}Tables\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{3.2}\par
+\vspace{0.5cm}
+{\hypersetup{linkcolor=ink}\makeatletter\@starttoc{lot}\makeatother}
+
+\clearpage
+\thispagestyle{frontmatter}
+\noindent{\sffamily\Large\bfseries\color{ink}Abbreviations\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{3.8}\par
+\vspace{0.6cm}
+
+\noindent
+\begin{tabularx}{\textwidth}{@{}p{2.6cm}X@{}}
+  \toprule
+  \textbf{\sffamily Term} & \textbf{\sffamily Meaning} \\
+  \midrule
+  API      & Application Programming Interface --- the machine-readable entry points of the platform. \\
+  ASR      & Automatic Speech Recognition --- turning speech into text (here: Whisper). \\
+  CDC      & \emph{Cahier des charges} --- the requirements specification the project was built against. \\
+  CEFR     & Common European Framework of Reference for languages (A1 to C2). \\
+  CV       & Curriculum vitae. \\
+  GDPR     & General Data Protection Regulation (RGPD in French). \\
+  HNSW     & Hierarchical Navigable Small World --- the approximate nearest-neighbour index used by pgvector. \\
+  JSON-LD  & JSON for Linked Data --- how job sites embed a machine-readable \code{JobPosting}. \\
+  LLM      & Large Language Model. \\
+  ML       & Machine Learning. \\
+  nDCG     & Normalised Discounted Cumulative Gain --- the ranking-quality metric of the evaluation bench. \\
+  OCR      & Optical Character Recognition. \\
+  ORM      & Object-Relational Mapper --- here SQLAlchemy 2. \\
+  PII      & Personally Identifiable Information. \\
+  ROC-AUC  & Area under the ROC curve --- how well a score separates two classes. \\
+  STT/TTS  & Speech-to-text / text-to-speech. \\
+  \bottomrule
+\end{tabularx}
+
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+\pagestyle{fancy}
+
+\input{chapters/01-context}
+\input{chapters/02-architecture}
+\input{chapters/03-ai}
+\input{chapters/04-interview-ml}
+\input{chapters/05-data-automation}
+\input{chapters/06-quality-ops}
+\input{chapters/07-appendices}
+
+\end{document}

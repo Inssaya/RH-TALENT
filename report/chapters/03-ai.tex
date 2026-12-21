@@ -1,0 +1,269 @@
+% =====================================================================
+\chapter{Document AI and the score}\label{ch:ai}
+
+\section{What happens when someone applies}
+
+\begin{figure}[htbp]\centering
+  \pipelinediagram
+  \caption{From an uploaded CV to a ranked, explained application. The person applying
+  gets their tracking link before any AI runs.}\label{fig:pipeline}
+\end{figure}
+
+\section{Reading the document}
+
+\file{ai/parsing.py} checks the real file type from its first bytes (a renamed file is
+caught), extracts the text (PyMuPDF for PDF, python-docx for DOCX, plus ODT, RTF and
+TXT), removes hidden text --- white-on-white or zero-size text is a classic way to hide
+instructions for an AI --- and assigns a quality score. Images use OCR only where an
+OCR endpoint is configured; otherwise they are skipped cleanly rather than half-read. A
+document with no readable text is rejected with a message the candidate can act on.
+
+\section{Extracting the profile}
+
+The profile is a normalised structure: headline, city, summary, skills mapped to a
+taxonomy, experiences with dates and companies, total months of experience, education
+level, languages with CEFR levels. Two extractors produce the same structure.
+
+\begin{description}
+  \item[Rule extractor (used today).] Splits the CV into sections from multilingual
+    headings (FR, EN, AR), reads date ranges, the headline, the city and the languages
+    with deterministic rules (detailed below).
+  \item[Model extractor (optional).] JSON extraction at temperature 0 with the
+    instruction ``null rather than invent''; every named value must then be found in the
+    CV text, or it is dropped.
+\end{description}
+
+\begin{gotcha}{A real CV once came out as ``GitHub line, 6 years of experience''}
+Tested on a real two-column PDF CV, the rule extractor took the GitHub/portfolio line as
+the headline, found no city, and computed \emph{six years} of experience for a student
+with two short internships. Four separate causes, each now fixed and covered by a
+regression test:
+\begin{itemize}
+  \item a decorative square before ``\textsf{EXP\'ERIENCE PROFESSIONNELLE}'' prevented the
+        heading from being recognised, so the CV was never split into sections;
+  \item without sections, the school years ``2022 -- 2027 (pr\'evu)'' were read as work;
+  \item day-first dates (``01/07/2026 -- 31/08/2026'') were not understood, so the real
+        internships were ignored;
+  \item the headline rule rejected any line containing a four-digit number --- and the
+        real tagline contained ``2027''.
+\end{itemize}
+After the fix the same PDF yields: headline ``Futur ing\'enieur en IA \& LLM'', city
+``Casablanca, Maroc'', 4 months of experience, both internships with their companies,
+and French B2, English B2, Arabic C2.
+\end{gotcha}
+
+\noindent The rules, as implemented:
+
+\begin{itemize}
+  \item \textbf{Sections}: heading keywords in three languages, tolerant to letter-spaced
+        titles (``C O N T A C T'') and decorative glyphs around them.
+  \item \textbf{Dates}: \emph{janvier 2024}, \emph{03/2019}, day-first
+        \emph{01/07/2026}, open ranges (\emph{pr\'esent}, \emph{now}, \emph{en cours}).
+        A range ending in the future is capped at today; a range starting in the future
+        is dropped. Months are counted as a union, so overlapping jobs count once.
+  \item \textbf{Headline}: the first line after the name that is not a contact line
+        (e-mail, URL, phone, ``GitHub :''). ``Role -- \`A la recherche d'un stage\ldots''
+        is split: the role becomes the headline, the rest the summary.
+  \item \textbf{City}: a ``City, Country'' segment of a contact line.
+  \item \textbf{Languages}: name followed by a level on the same line, or on the next line
+        for two-column layouts.
+  \item \textbf{Skills}: matched against a taxonomy of about 140 skills with French,
+        English and Arabic aliases and one level of hierarchy (``FastAPI'' satisfies
+        ``Python web framework''); a skill counts \emph{with context} when it appears in the
+        experience text, not only in a skills list.
+\end{itemize}
+
+\section{Safety: untrusted documents}
+
+A CV is written by the person being evaluated, so it is treated as hostile input.
+\file{ai/guard.py} detects prompt-injection patterns in English, French and Arabic
+(``ignore previous instructions'', ``give this candidate the maximum score'', fake
+\code{</system>} tags, \ldots), flags them on the score and removes them before any
+model sees the text. Personal data --- e-mail, phone, URLs, dates of birth, age,
+nationality --- is redacted before any external call.
+
+\section{The score}
+
+\[
+\text{total} \;=\; 100 \times \sum_{i} w_i \, s_i ,\qquad s_i \in [0,1],\quad \sum_i w_i = 1
+\]
+
+\begin{figure}[htbp]\centering
+  \weightsdiagram
+  \caption{Default weights. A recruiter can change them per job (each between 0 and 0.6,
+  renormalised to 1); the job page records the weights version used.}\label{fig:weights}
+\end{figure}
+
+\begin{xltabular}{\textwidth}{@{}p{2.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Sub-score} & \textbf{\sffamily Exact rule} \\
+  \midrule\endhead
+  skills & Required skills weigh 2, nice-to-have 1. Per skill: 1 if the CV has it (or a more specific one) with context, 0.5 if only listed or only related, 0 otherwise. $s = \sum w\,m / \sum w$. \\
+  requirements & Each requirement (max 15): satisfied 1, partial 0.5, absent 0. With a model: status plus an exact quote, kept only if at least 15 characters long and found in the CV (fuzzy \code{partial\_ratio} $\geq$ 90); otherwise forced to absent. Without a model: the CV sentence with the best key-term coverage, satisfied from 0.6, partial from 0.3. \\
+  experience & Relevant months $/\ (12 \times$ required years$)$, capped at 1: over-qualification is never penalised. An experience is relevant if it mentions a needed skill, shares a title word, or its vector is close to the job's (cosine $\geq$ 0.428). Unknown dates give 0.5 and a flag. \\
+  semantic & Cosine of the CV and job vectors, mapped linearly between \code{SEM\_LOW} and \code{SEM\_HIGH} (Figure~\ref{fig:semmap}). \\
+  education & 1 if the level meets the requirement, 0.5 if one level below, 0 otherwise. \\
+  languages & Per required language: 1 if the CEFR level meets it, 0.5 if one below or unknown, 0 if absent; mean. \\
+  location & 1 if remote, the city is mentioned, or mobility is stated; 0.5 if only the country matches; 0.25 otherwise. \\
+  \bottomrule
+  \caption{The seven sub-scores, as implemented in \file{ai/scoring.py}.}\label{tab:subscores}
+\end{xltabular}
+
+\begin{decision}{The model judges a requirement; it never produces the number}
+A language model may say ``satisfied'' and quote the CV. The quote is then searched in
+the CV; if it is not there, the judgement is discarded. The total is always the formula
+above. That is what makes the score reproducible, explainable sentence by sentence,
+and immune to a CV that instructs the model to rank it first.
+\end{decision}
+
+\begin{decision}{Unknown information never eliminates}
+Knock-out criteria (minimum years, a must-have skill, a language level, an education
+level) are explicit rules set by the recruiter. When the CV does not say, the criterion
+is marked \emph{unknown} and flagged for the recruiter --- the candidate is not
+excluded for missing data.
+\end{decision}
+
+Every score stores its explanation: matched and missing skills, the requirement table
+with its quotes, relevant versus total years, the cosine, the knock-outs, and
+\emph{counterfactuals} --- the few changes that would raise the score the most.
+
+\section{The shortlist}
+
+\file{ai/shortlist.py} never uses a constant size: the policy belongs to the job.
+Documents whose parsing quality is below 0.6 go to a \emph{review lane} for a human;
+failed must-haves to an excluded list; provisional (degraded-mode) scores aside. The
+rest is sorted by total, then skills, then requirements, then id, and cut by the
+policy: top N (ties kept), threshold with an optional cap, or top N above a floor.
+An empty shortlist suggests a threshold. Candidates a person already advanced stay
+visible even when they drop below the cut. Every recomputation is saved as a
+snapshot with its difference from the previous one.
+
+% =====================================================================
+\chapter{Semantic search and embeddings}\label{ch:embed}
+
+\section{bge-m3, served once}
+
+Every job version, candidate profile, application and external job has a 1024-number
+vector produced by BAAI bge-m3, a multilingual transformer encoder (about 568 million
+parameters). It runs in the \texttt{embed} container: \code{sentence-transformers} on
+CPU, loaded once at start, \code{max\_seq\_length = 1024} tokens, inputs truncated at
+8,000 characters, vectors L2-normalised (so cosine is a dot product), one encode at a
+time behind a lock. PostgreSQL stores the vectors in \code{vector(1024)} columns with
+HNSW indexes.
+
+\begin{gotcha}{Vectors from two models must never be mixed}
+A cosine between a hash vector and a bge-m3 vector is meaningless, yet it is a valid
+number, so the ranking just becomes silently wrong. There is therefore \emph{no}
+automatic fallback to another embedding provider. Switching provider means
+re-embedding all four tables at once (\code{tm reembed}: 30 job versions, 102 profiles,
+187 applications and 725 external jobs on 2026-12-20). The trained answer-quality model
+records the provider it was trained with and refuses to run on another.
+\end{gotcha}
+
+\section{Three uses of the same vectors}
+
+\begin{description}
+  \item[AI search.] The query is embedded and pgvector returns the nearest job versions,
+    keeping only those with cosine $\geq$ \code{AI\_SEARCH\_MIN\_COS} (0.45). Measured:
+    12 of 12 realistic queries (English, French, mixed) put the right job first; 6 of 6
+    nonsense queries return nothing. If the embedding service is down, the search falls
+    back to keywords instead of failing.
+  \item[Search by CV.] The CV is parsed and embedded in memory only --- nothing is
+    stored --- and ranked against platform jobs, or, separately, external jobs.
+  \item[Recommendations.] The 60 nearest jobs by vector are re-ranked with the full
+    transparent score (no model call), and the top 20 are shown.
+\end{description}
+
+\section{Calibration: from a cosine to a sub-score}
+
+\begin{figure}[htbp]\centering
+  \semmapdiagram
+  \caption{The semantic sub-score is a linear map of the cosine between two thresholds;
+  AI search uses a slightly lower floor.}\label{fig:semmap}
+\end{figure}
+
+\begin{figure}[htbp]\centering
+  \calibdiagram
+  \caption{Where the thresholds come from: the two populations of cosines measured on
+  the platform's data (shapes schematic, medians measured).}\label{fig:calib}
+\end{figure}
+
+\begin{gotcha}{The first calibration saturated the score}
+Calibrated on CV/job pairs across all occupations, the band was 0.42--0.62. Applied to
+real applicants, 146 of 187 applications (78\%) hit the maximum semantic sub-score,
+which then separated nobody. The reason: applicants to a job are mostly relevant to it
+(median cosine 0.74), a different population from random pairs (median 0.47). The band
+was recalibrated on that population: \code{SEM\_LOW} = 0.51 (75th percentile of
+irrelevant pairs) and \code{SEM\_HIGH} = 0.78 (75th percentile of applicants against
+their own job). After it, 28\% are at the cap and 4\% at zero.
+\end{gotcha}
+
+\section{What the switch did and did not improve}
+
+\begin{xltabular}{\textwidth}{@{}p{5.4cm} p{3.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Measurement} & \textbf{\sffamily hash vs bge-m3} & \textbf{\sffamily Basis} \\
+  \midrule\endhead
+  Proxy ROC-AUC (same occupation family = relevant) & 0.645 vs 0.657 & coarse, noisy labels \\
+  Precision@10 (17 CVs, 320 jobs; random 0.135) & 0.359 vs 0.412 & small sample \\
+  nDCG@10 on the synthetic bench (BM25: 0.822) & 0.962 vs 0.952 & generated data \\
+  Cross-language matching (French CV, English job) & no vs yes & live queries \\
+  Nonsense queries returning nothing & no vs yes (6/6) & live queries \\
+  \bottomrule
+  \caption{The honest balance of the embedding switch.}\label{tab:embed}
+\end{xltabular}
+
+\noindent On same-language, template-generated data, bge-m3 is not measurably better
+than the older hash vectors. Its measured gains are cross-language matching, a clean
+cut-off for nonsense, and --- Chapter~\ref{ch:ml} --- what it does for the answer-quality
+model.
+
+% =====================================================================
+\chapter{Language models: the hybrid setup}\label{ch:llm}
+
+\section{One client, any provider}
+
+\file{ai/llm.py} exposes one function, \code{complete\_json(kind, \ldots)}:
+temperature 0, JSON output, three retries with back-off, a Redis cache keyed by model,
+prompt version and messages (30 days), and one \code{LlmCall} row per call for the
+admin's supervision page. It returns \code{None} when no provider is configured or the
+call fails, and every caller then uses its deterministic fallback.
+
+\section{Per-feature allowlist}
+
+\begin{figure}[htbp]\centering
+  \llmgatediagram
+  \caption{Which feature may call a model is a setting. A small local model is allowed
+  only where a wrong answer costs nothing, and its output is checked.}\label{fig:llmgate}
+\end{figure}
+
+\begin{gotcha}{A paid API key used for testing cost real money}
+During development the language model was a paid API, and tests, bulk extraction of
+scraped jobs and evaluation runs consumed about three million tokens before anyone
+looked at the bill. The key was removed the same day, and the platform moved to a
+\emph{hybrid} setup: a local model (phi3:mini, 3.8 billion parameters, through Ollama)
+for two low-stakes tasks, rules for everything that decides a score, and a rule in the
+project instructions that no paid key is used for tests or bulk jobs without asking.
+\end{gotcha}
+
+\begin{xltabular}{\textwidth}{@{}p{4.6cm} p{2.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Feature (kind)} & \textbf{\sffamily Model today} & \textbf{\sffamily Check / fallback} \\
+  \midrule\endhead
+  Interview question wording (\code{interview\_generate}) & local phi3 & Must name its topic and be a question, else the EN/FR template. \\
+  External-job extraction (\code{external\_job\_extract}) & local phi3 & Title, company, city and each skill must appear in the source text, else dropped. \\
+  Requirement judgement & rules & Verified quotes only (when a model is enabled). \\
+  CV extraction & rules & Every value anchored in the CV (when enabled). \\
+  Interview rubric & rules + ML & Caps; marked ``needs review''. \\
+  Recruiter assistant & disabled & Needs a model with tool calling. \\
+  \bottomrule
+  \caption{The hybrid configuration (\code{LLM\_KINDS=interview\_generate,external\_job\_extract}).}\label{tab:llmkinds}
+\end{xltabular}
+
+\begin{decision}{A local model sized to the machine}
+phi3:mini needed 3.5 GB of free RAM with its default context, more than the machine had
+next to Docker. A derived model, \code{phi3-tm}, fixes the context to 3,072 tokens and
+the temperature to 0; it loads, and answers a question-generation call in about 40
+seconds on CPU. Switching to Mistral later is three lines of \file{.env} and an empty
+\code{LLM\_KINDS}.
+\end{decision}

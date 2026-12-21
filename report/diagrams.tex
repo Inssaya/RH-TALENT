@@ -1,0 +1,312 @@
+% =====================================================================
+%  Diagrams authored for this report, all in TikZ (no external drawing tool):
+%  one source of truth, versioned with the text, and editable by whoever
+%  changes the system. Styles are shared so every diagram reads the same way:
+%  a plain box is a component, an accent box is the thing the figure is about,
+%  green means "safe / kept", red means "risk / rejected".
+% =====================================================================
+
+\tikzset{
+  dbox/.style={draw=ink!30,line width=0.5pt,rounded corners=3pt,fill=white,
+               inner sep=5pt,align=center,font=\scriptsize\sffamily,text width=#1},
+  dbox/.default=2.1cm,
+  dacc/.style={dbox=#1,draw=accent!60,fill=accent!4},
+  dwarn/.style={dbox=#1,draw=warn!45},
+  dgood/.style={dbox=#1,draw=good!50},
+  dgrey/.style={dbox=#1,fill=ink!4},
+  darr/.style={-{Stealth[length=4pt]},draw=ink!45,line width=0.6pt},
+  darrd/.style={darr,dashed},
+  dnote/.style={font=\scriptsize\itshape,color=ink3,align=center},
+  dlab/.style={font=\tiny\sffamily,color=ink2},
+  lifeline/.style={draw=ink!25,line width=0.5pt,dashed},
+  msg/.style={-{Stealth[length=3.5pt]},draw=ink!55,line width=0.55pt},
+  ret/.style={-{Stealth[length=3.5pt]},draw=ink!35,line width=0.5pt,dashed},
+}
+
+% --- 1. Recruitment before the platform -------------------------------------
+\newcommand{\asisdiagram}{%
+\begin{tikzpicture}[node distance=4mm]
+  \node[dwarn=2.15cm] (a) {Job posted on\\ several sites};
+  \node[dwarn=2.15cm,right=of a] (b) {Hundreds of CVs\\ by e-mail};
+  \node[dwarn=2.15cm,right=of b] (c) {Read one by one,\\ in arrival order};
+  \node[dwarn=2.15cm,right=of c] (d) {Shortlist by\\ feel, unexplained};
+  \node[dwarn=2.15cm,right=of d] (e) {Silence for most\\ candidates};
+  \foreach \x/\y in {a/b,b/c,c/d,d/e}{\draw[darr] (\x)--(\y);}
+  \node[dnote,below=4mm of b,text width=4.6cm] {the best CV may simply be read too late};
+  \node[dnote,below=4mm of d,text width=4.6cm] {no reason recorded, no reason given};
+\end{tikzpicture}}
+
+% --- 2. The deployment: containers and who talks to whom ---------------------
+\newcommand{\archdiagram}{%
+\begin{tikzpicture}[node distance=7mm]
+  \node[dgrey=1.9cm] (user) {Browser\\ \textit{candidate, recruiter,\\ admin, visitor}};
+  \node[dacc=1.8cm,right=7mm of user] (caddy) {\textbf{caddy}\\ HTTPS, one origin};
+  \node[dbox=2.2cm,above right=4mm and 10mm of caddy] (web) {\textbf{web}\\ Next.js 15\\ server-rendered pages};
+  \node[dacc=2.2cm,below right=4mm and 10mm of caddy] (api) {\textbf{api}\\ FastAPI\\ business logic};
+  \node[dbox=2.1cm,right=10mm of api] (db) {\textbf{db}\\ PostgreSQL 16\\ + pgvector};
+  \node[dbox=2.1cm,below=7mm of db] (redis) {\textbf{redis}\\ queue, cache,\\ rate limits};
+  \node[dacc=2.1cm,above=7mm of db] (embed) {\textbf{embed}\\ bge-m3 (CPU)\\ 1024-d vectors};
+  \node[dbox=2.2cm,below=7mm of api] (worker) {\textbf{worker}\\ Celery: scoring,\\ interviews, scraping};
+  \node[dbox=2.0cm,left=7mm of worker] (beat) {\textbf{beat}\\ the clock};
+  \node[dgrey=2.2cm,right=8mm of redis] (ext) {External\\ Whisper, Ollama,\\ Tavily, job sites\\ \textit{(from api and worker)}};
+
+  \draw[darr] (user)--(caddy);
+  \draw[darr] (caddy) |- node[dlab,pos=0.75,above]{/} (web);
+  \draw[darr] (caddy) |- node[dlab,pos=0.75,below]{/api/*} (api);
+  \draw[darr] (web)--node[dlab,right]{server fetch}(api);
+  \draw[darr] (api)--(db);
+  \draw[darr] (api.east) -- ++(3mm,0) |- (embed.west);
+  \draw[darr] (api)--node[dlab,left,pos=0.4]{enqueue}(redis);
+  \draw[darr] (redis)--(worker);
+  \draw[darr] (beat)--(worker);
+  \draw[darr] (worker.south) -- ++(0,-4mm) -| (ext.south);
+\end{tikzpicture}}
+
+% --- 3. Backend layers --------------------------------------------------------
+\newcommand{\layersdiagram}{%
+\begin{tikzpicture}[node distance=4.5mm]
+  \node[dbox=3.4cm] (r) {\ttfamily routers/*.py};
+  \node[dbox=3.4cm,below=of r] (s) {\ttfamily services.py, interview\_service.py};
+  \node[dacc=3.4cm,below=of s] (a) {\ttfamily ai/*, ml/*};
+  \node[dbox=3.4cm,below=of a] (m) {\ttfamily models.py (SQLAlchemy)};
+  \foreach \x/\y in {r/s,s/a,a/m}{\draw[darr] (\x)--(\y);}
+  \node[dnote,right=6mm of r,text width=6.2cm,align=left] {HTTP only: validate, authorise (dependency), call a service, return JSON.};
+  \node[dnote,right=6mm of s,text width=6.2cm,align=left] {Business rules: application pipeline, decisions, GDPR, interview flow.};
+  \node[dnote,right=6mm of a,text width=6.2cm,align=left] {Pure-ish computation: parsing, extraction, scoring, embeddings, model calls with fallbacks.};
+  \node[dnote,right=6mm of m,text width=6.2cm,align=left] {The only layer that knows tables. Migrations follow it.};
+\end{tikzpicture}}
+
+% --- 4. Apply-to-score, as a sequence ------------------------------------------
+\newcommand{\pipelinediagram}{%
+\begin{tikzpicture}[x=2.35cm,y=-0.58cm]
+  \foreach \i/\n in {0/Browser,1/API,2/Redis,3/Worker,4/Embed,5/PostgreSQL}{
+    \node[dbox=1.75cm] (h\i) at (\i,0) {\n};
+    \draw[lifeline] (\i,0.6) -- (\i,13.2);}
+  \draw[msg] (0,1.4) -- node[dlab,above]{POST apply (CV, consent)} (1,1.4);
+  \draw[msg] (1,2.3) -- node[dlab,above]{Document, Application} (5,2.3);
+  \draw[msg] (1,3.2) -- node[dlab,above]{task process(id)} (2,3.2);
+  \draw[ret] (1,4.0) -- node[dlab,above]{tracking link} (0,4.0);
+  \draw[msg] (2,4.9) -- node[dlab,above]{deliver} (3,4.9);
+  \draw[msg] (3,5.8) -- node[dlab,above]{load application} (5,5.8);
+  \node[dlab,fill=white,align=left,anchor=west] at (3.08,6.9) {parse $\rightarrow$ extract\\ $\rightarrow$ guard (PII, injection)};
+  \draw[msg] (3,8.1) -- node[dlab,above]{embed(profile)} (4,8.1);
+  \draw[ret] (4,8.9) -- node[dlab,above]{1024-d vector} (3,8.9);
+  \node[dlab,fill=white,align=left,anchor=west] at (3.08,10.0) {7 sub-scores, knockouts,\\ explanation};
+  \draw[msg] (3,11.2) -- node[dlab,above]{Score + shortlist snapshot} (5,11.2);
+  \node[dnote,text width=7.5cm] at (2.5,12.6) {The candidate never waits for the AI: the request returns at step 4, scoring happens in the worker.};
+\end{tikzpicture}}
+
+% --- 5. Application status machine (human moves only) ---------------------------
+\newcommand{\appstatediagram}{%
+\begin{tikzpicture}[node distance=7mm]
+  \node[dbox=1.7cm] (new) {new};
+  \node[dacc=1.7cm,below=5mm of new] (sl) {AI shortlist};
+  \node[dbox=1.7cm,right=12mm of new] (tc) {to contact};
+  \node[dbox=1.7cm,right=of tc] (iv) {interview};
+  \node[dbox=1.7cm,right=of iv] (of) {offer};
+  \node[dgood=1.7cm,right=of of] (hi) {hired};
+  \node[dwarn=1.7cm,below=12mm of iv] (rj) {rejected\\ \textit{(reason, undo)}};
+  \node[dgrey=1.7cm,below=12mm of of] (wd) {withdrawn\\ \textit{(candidate)}};
+  \draw[darrd] (new)--node[dlab,left]{policy}(sl);
+  \draw[darr] (new)--(tc);
+  \draw[darr] (sl.east) -| ($(tc.south)+(-0.3,0)$);
+  \draw[darr] (tc)--(iv); \draw[darr] (iv)--(of); \draw[darr] (of)--(hi);
+  \draw[darr] (tc.south) |- (rj.west);
+  \draw[darr] (iv)--(rj);
+  \draw[darr] (of.south) -- ++(0,-3mm) -| ($(rj.north)+(0.45,0)$);
+  \node[dnote,below=4mm of rj,text width=9cm] {Only \textit{new} $\leftrightarrow$ \textit{AI shortlist} is moved by the system; every other arrow is a recruiter's click, recorded with its author.};
+\end{tikzpicture}}
+
+% --- 6. Data model (main entities) ---------------------------------------------
+\newcommand{\erdiagram}{%
+\begin{tikzpicture}[node distance=6mm and 9mm]
+  \node[dbox=2.1cm] (org) {Organization};
+  \node[dbox=2.1cm,below=of org] (user) {User};
+  \node[dbox=2.1cm,right=of org] (job) {Job};
+  \node[dbox=2.1cm,right=of job] (jv) {JobVersion\\ \textit{draft, vector}};
+  \node[dacc=2.1cm,below=of job] (app) {Application\\ \textit{profile, vector}};
+  \node[dbox=2.1cm,left=of user] (cp) {CandidateProfile\\ \textit{vector}};
+  \node[dbox=2.1cm,below=of user] (applicant) {Applicant};
+  \node[dbox=2.1cm,below=of app] (doc) {Document\\ \textit{CV file, text}};
+  \node[dacc=2.1cm,right=of app] (score) {Score\\ \textit{7 sub-scores}};
+  \node[dacc=2.1cm,below=of score] (iv) {Interview};
+  \node[dbox=2.1cm,below=of iv] (q) {Question $\rightarrow$\\ Answer $\rightarrow$ Evaluation};
+  \node[dgood=2.1cm,right=of jv] (ext) {ExternalJob\\ \textit{separate table}};
+  \node[dbox=2.1cm,below=of ext] (run) {ScrapeRun};
+  \draw (org)--node[dlab,above]{1..*}(job); \draw (org)--node[dlab,right]{members}(user);
+  \draw (job)--node[dlab,above]{versions}(jv); \draw (job)--node[dlab,right]{1..*}(app);
+  \draw (user)--(cp); \draw (applicant)--(app); \draw (app)--(doc);
+  \draw (app)--node[dlab,above]{0..1}(score); \draw (app.south east)--node[dlab,above,sloped]{0..1}(iv.west);
+  \draw (iv)--(q); \draw (ext)--(run);
+\end{tikzpicture}}
+
+% --- 7. Default score weights ---------------------------------------------------
+\newcommand{\weightsdiagram}{%
+\begin{tikzpicture}[x=16cm,y=0.5cm]
+  \foreach \i/\n/\w in {0/skills/0.30,1/requirements/0.25,2/experience/0.15,3/semantic/0.15,4/education/0.05,5/languages/0.05,6/location/0.05}{
+    \fill[accent!70] (0,-\i) rectangle (\w*0.9,-\i+0.62);
+    \node[anchor=east,font=\scriptsize\sffamily,color=ink2] at (-0.01,-\i+0.31) {\n};
+    \node[anchor=west,font=\scriptsize\sffamily\bfseries,color=accent] at (\w*0.9+0.01,-\i+0.31) {\w};}
+  \draw[draw=ink!25] (0,0.9) -- (0,-6.2);
+\end{tikzpicture}}
+
+% --- 8. From cosine to the semantic sub-score -----------------------------------
+\newcommand{\semmapdiagram}{%
+\begin{tikzpicture}[x=9cm,y=3.2cm]
+  \draw[draw=ink!25] (0.2,0) -- (1.0,0); \draw[draw=ink!25] (0.2,0) -- (0.2,1.08);
+  \foreach \x in {0.2,0.4,0.6,0.8,1.0} \draw[draw=ink!25] (\x,0) -- (\x,-0.03) node[below,font=\tiny,color=ink3] {\x};
+  \foreach \y in {0,0.5,1} \draw[draw=ink!25] (0.2,\y) -- (0.19,\y) node[left,font=\tiny,color=ink3] {\y};
+  \draw[accent,line width=1.2pt] (0.2,0) -- (0.51,0) -- (0.78,1) -- (1.0,1);
+  \draw[warn!70,dashed] (0.45,0) -- (0.45,1.05) node[above,font=\tiny\sffamily,color=warn] {AI-search floor 0.45};
+  \draw[ink!40,dashed] (0.51,0) -- (0.51,0.6) node[above,font=\tiny\sffamily,color=ink2,xshift=6mm] {\texttt{SEM\_LOW} 0.51};
+  \draw[ink!40,dashed] (0.78,0) -- (0.78,1);
+  \node[font=\tiny\sffamily,color=ink2,anchor=south] at (0.78,1.05) {\texttt{SEM\_HIGH} 0.78};
+  \node[font=\tiny\sffamily,color=ink3] at (0.6,-0.22) {cosine(CV, job) from bge-m3};
+  \node[font=\tiny\sffamily,color=ink3,rotate=90] at (0.13,0.5) {semantic sub-score};
+\end{tikzpicture}}
+
+% --- 9. Why those two thresholds: the two populations ---------------------------
+\newcommand{\calibdiagram}{%
+\begin{tikzpicture}[x=10cm,y=2.4cm]
+  \draw[draw=ink!25] (0.25,0) -- (0.95,0);
+  \foreach \x in {0.3,0.4,0.5,0.6,0.7,0.8,0.9} \draw[draw=ink!25] (\x,0) -- (\x,-0.04) node[below,font=\tiny,color=ink3] {\x};
+  \draw[ink!50,line width=1pt,smooth,samples=60,domain=0.28:0.72] plot (\x,{exp(-((\x-0.467)^2)/(2*0.055^2))});
+  \draw[accent,line width=1.1pt,smooth,samples=60,domain=0.52:0.95] plot (\x,{exp(-((\x-0.738)^2)/(2*0.06^2))});
+  \draw[dashed,draw=ink!45] (0.51,0) -- (0.51,1.08); \draw[dashed,draw=accent] (0.78,0) -- (0.78,1.08);
+  \node[font=\tiny\sffamily,color=ink2,align=center] at (0.40,1.12) {CV vs other occupations\\ median 0.47};
+  \node[font=\tiny\sffamily,color=accent,align=center] at (0.86,1.12) {applicants vs own job\\ median 0.74};
+  \node[font=\tiny\sffamily,color=ink3] at (0.6,-0.25) {cosine similarity (bge-m3)};
+\end{tikzpicture}}
+
+% --- 10. The interview, end to end ------------------------------------------------
+\newcommand{\interviewflowdiagram}{%
+\begin{tikzpicture}[node distance=4mm]
+  \node[dbox=1.85cm] (inv) {Recruiter\\ invites};
+  \node[dbox=1.85cm,right=of inv] (gap) {Questions from\\ the CV's gaps};
+  \node[dbox=1.85cm,right=of gap] (con) {Candidate\\ consents};
+  \node[dacc=1.85cm,right=of con] (ask) {One question\\ at a time,\\ voice or text};
+  \node[dbox=1.85cm,right=of ask] (end) {Last answer\\ or page left};
+  \node[dacc=1.85cm,below=9mm of end] (rate) {Rubric + caps\\ + ML opinion};
+  \node[dbox=1.85cm,left=of rate] (cred) {Requirement\\ credits};
+  \node[dbox=1.85cm,left=of cred] (hyb) {Hybrid total,\\ never lower};
+  \node[dgood=1.85cm,left=of hyb] (hum) {Recruiter\\ confirms};
+  \foreach \x/\y in {inv/gap,gap/con,con/ask,ask/end}{\draw[darr] (\x)--(\y);}
+  \draw[darr] (end)--(rate); \draw[darr] (rate)--(cred); \draw[darr] (cred)--(hyb); \draw[darr] (hyb)--(hum);
+\end{tikzpicture}}
+
+% --- 11. A spoken answer ----------------------------------------------------------
+\newcommand{\voicediagram}{%
+\begin{tikzpicture}[x=2.6cm,y=-0.58cm]
+  \foreach \i/\n in {0/Candidate,1/Browser,2/API,3/Storage,4/Whisper}{
+    \node[dbox=1.8cm] at (\i,0) {\n};
+    \draw[lifeline] (\i,0.6) -- (\i,11.0);}
+  \draw[msg] (1,1.4) -- node[dlab,above]{question read aloud (TTS)} (0,1.4);
+  \draw[msg] (0,2.4) -- node[dlab,above]{speaks, clicks stop} (1,2.4);
+  \draw[msg] (1,3.4) -- node[dlab,above]{POST /voice (WebM/Opus)} (2,3.4);
+  \node[dlab,fill=white] at (2.5,4.3) {current question only};
+  \draw[msg] (2,5.2) -- node[dlab,above]{put interview-audio/...} (3,5.2);
+  \draw[msg] (2,6.2) -- node[dlab,above,pos=0.65]{audio, language hint} (4,6.2);
+  \draw[ret] (4,7.1) -- node[dlab,above,pos=0.35]{transcript} (2,7.1);
+  \draw[ret] (2,8.0) -- node[dlab,above]{transcript (editable)} (1,8.0);
+  \draw[msg] (1,9.0) -- node[dlab,above]{POST /next} (2,9.0);
+  \node[dnote,text width=8.5cm] at (2,10.4) {Only the recording is sent to the speech service: never the name, the CV or the job.};
+\end{tikzpicture}}
+
+% --- 12. "Leaving ends the interview": presence over time --------------------------
+\newcommand{\presencediagram}{%
+\begin{tikzpicture}[x=0.085cm,y=1cm]
+  \draw[draw=ink!35] (0,0) -- (150,0);
+  \foreach \t in {0,20,40} {\fill[good] (\t,0) circle (1.3pt); \node[font=\tiny,color=good,above] at (\t,0.05) {ping};}
+  \node[font=\tiny\sffamily,color=ink3,below] at (0,-0.05) {start};
+  \draw[warn,line width=1pt] (52,-0.2) -- (52,0.2);
+  \node[font=\tiny\sffamily,color=warn,above] at (52,0.2) {tab closed};
+  \draw[{Stealth[length=3pt]}-{Stealth[length=3pt]},ink!50] (52,-0.45) -- (142,-0.45) node[midway,below,font=\tiny\sffamily,color=ink2] {90 s without heartbeat};
+  \node[dwarn=2.4cm,anchor=south] at (142,0.15) {ended, \texttt{reason=left}};
+  \node[dnote,text width=11cm,align=left,anchor=north west] at (0,-1.0) {Normal exit (close, reload, other site, other page): \texttt{pagehide} or unmount sends a beacon to the \texttt{leave} route immediately. The 90-second rule only catches what a beacon cannot: a crash or a lost connection. A beat task every 60 s closes those even if nobody opens the page again.};
+\end{tikzpicture}}
+
+% --- 13. Hybrid total as a function of the interview ---------------------------------
+\newcommand{\hybriddiagram}{%
+\begin{tikzpicture}[x=0.07cm,y=0.07cm]
+  \draw[draw=ink!25] (0,40) -- (100,40); \draw[draw=ink!25] (0,40) -- (0,100);
+  \foreach \x in {0,25,50,75,100} \draw[draw=ink!25] (\x,40) -- (\x,38.5) node[below,font=\tiny,color=ink3] {\x};
+  \foreach \y in {40,70,100} \draw[draw=ink!25] (0,\y) -- (-1.5,\y) node[left,font=\tiny,color=ink3] {\y};
+  \draw[ink!35,dashed] (0,56) -- (100,76);
+  \draw[accent,line width=1.2pt] (0,70) -- (70,70) -- (100,76);
+  \node[font=\tiny\sffamily,color=ink3,anchor=west] at (2,53) {plain blend $0.8\cdot 70 + 0.2\cdot x$};
+  \node[font=\tiny\sffamily,color=accent,anchor=south] at (40,71) {kept total: $\max(70,\ \text{blend})$};
+  \node[font=\tiny\sffamily,color=ink3] at (50,30) {interview total $x$ (CV total = 70, $w = 0.20$)};
+\end{tikzpicture}}
+
+% --- 14. ML evaluation split ------------------------------------------------------------
+\newcommand{\mlsplitdiagram}{%
+\begin{tikzpicture}[x=0.55cm,y=0.42cm]
+  \fill[accent!14] (0,0) rectangle (9,8);
+  \fill[good!18] (9,0) rectangle (12,8);
+  \fill[ink!10] (0,8) rectangle (9,10);
+  \fill[warn!25] (9,8) rectangle (12,10);
+  \draw[draw=ink!30] (0,0) rectangle (12,10); \draw[draw=ink!30] (9,0) -- (9,10); \draw[draw=ink!30] (0,8) -- (12,8);
+  \node[font=\scriptsize\sffamily,color=accent] at (4.5,4) {train};
+  \node[font=\scriptsize\sffamily,color=good,align=center] at (10.5,4) {new\\ topics};
+  \node[font=\scriptsize\sffamily,color=ink2] at (4.5,9) {new people};
+  \node[font=\scriptsize\sffamily\bfseries,color=warn,align=center] at (10.5,9) {both};
+  \node[font=\tiny\sffamily,color=ink3] at (6,-0.9) {12 question families (9 seen in training, 3 held out)};
+  \node[font=\tiny\sffamily,color=ink3,rotate=90] at (-0.8,5) {1,000 candidates (80\% / 20\%)};
+\end{tikzpicture}}
+
+% --- 15. v1 vs v2 ----------------------------------------------------------------------------
+\newcommand{\mlresultsdiagram}{%
+\begin{tikzpicture}[x=0.075cm,y=0.55cm]
+  \foreach \i/\lab/\va/\vb in {0/{strict test (n=479)}/89.1/98.1, 1/{hand-written set (n=36)}/61.1/94.4, 2/{rule-based rater, hand-written}/44.4/44.4}{
+    \fill[ink!30] (0,-\i*2) rectangle (\va,-\i*2+0.6);
+    \fill[accent!75] (0,-\i*2-0.7) rectangle (\vb,-\i*2-0.1);
+    \node[anchor=east,font=\scriptsize\sffamily,color=ink2] at (-2,-\i*2-0.05) {\lab};
+    \node[anchor=west,font=\tiny\sffamily,color=ink2] at (\va+1,-\i*2+0.3) {\va\%};
+    \node[anchor=west,font=\tiny\sffamily\bfseries,color=accent] at (\vb+1,-\i*2-0.4) {\vb\%};}
+  \fill[ink!30] (60,1.6) rectangle (63,2.0); \node[anchor=west,font=\tiny\sffamily] at (64,1.8) {v1, hash vectors};
+  \fill[accent!75] (60,1.0) rectangle (63,1.4); \node[anchor=west,font=\tiny\sffamily] at (64,1.2) {v2, bge-m3};
+\end{tikzpicture}}
+
+% --- 16. Scraping a site ------------------------------------------------------------------------
+\newcommand{\scrapediagram}{%
+\begin{tikzpicture}[node distance=5mm]
+  \node[dbox=1.85cm] (disc) {Discover offer\\ URLs (listing)};
+  \node[dacc=1.85cm,right=of disc] (known) {Known? refresh\\ \texttt{last\_seen\_at}};
+  \node[dbox=1.85cm,right=of known] (rob) {robots.txt\\ allowed?};
+  \node[dbox=1.85cm,right=of rob] (get) {Polite GET\\ $\geq$ 3 s / host};
+  \node[dbox=1.85cm,below=9mm of get] (ld) {JobPosting\\ JSON-LD};
+  \node[dbox=1.85cm,left=of ld] (norm) {Normalise,\\ redact PII};
+  \node[dacc=1.85cm,left=of norm] (dedup) {Dedup: URL hash,\\ content key};
+  \node[dgood=1.85cm,left=of dedup] (save) {Save + embed};
+  \node[dgrey=1.85cm,below=8mm of save] (run) {ScrapeRun\\ health row};
+  \foreach \x/\y in {disc/known,known/rob,rob/get}{\draw[darr] (\x)--(\y);}
+  \draw[darr] (get)--(ld); \draw[darr] (ld)--(norm); \draw[darr] (norm)--(dedup); \draw[darr] (dedup)--(save); \draw[darr] (save)--(run);
+  \node[dnote,right=5mm of run,text width=7cm,align=left] {\texttt{warn} when more than 20\% of fetched pages have no JobPosting data or are blocked: the site's layout changed.};
+\end{tikzpicture}}
+
+% --- 17. One day of automation ---------------------------------------------------------------------
+\newcommand{\schedulediagram}{%
+\begin{tikzpicture}[x=0.58cm,y=1cm]
+  \draw[draw=ink!35] (0,0) -- (24,0);
+  \foreach \h in {0,3,6,9,12,15,18,21,24} \draw[draw=ink!35] (\h,0) -- (\h,-0.12) node[below,font=\tiny,color=ink3] {\h:00};
+  \foreach \h/\lab/\yy in {3.28/retention/0.45,4/Tavily search/1.0,4.5/joblia.ma/1.55,5.25/stagiaires.ma/2.1,7/recruiter digest/0.45,7.67/weekly alerts (Mon)/1.0,8/nudges/1.55,9/interview reminders/2.1}{
+    \draw[accent!60] (\h,0) -- (\h,\yy-0.12);
+    \node[font=\tiny\sffamily,color=ink2,anchor=south west,inner sep=1pt] at (\h,\yy-0.12) {\lab};}
+  \draw[good!70,line width=2pt] (0,-0.75) -- (24,-0.75);
+  \node[font=\tiny\sffamily,color=good,anchor=west] at (0,-1.05) {every 60 s: pending rejections, abandoned interviews};
+\end{tikzpicture}}
+
+% --- 18. Hybrid LLM: which feature may call which model --------------------------------------------
+\newcommand{\llmgatediagram}{%
+\begin{tikzpicture}[node distance=5mm]
+  \node[dbox=2.3cm] (call) {\texttt{complete\_json(kind)}};
+  \node[dacc=2.1cm,right=8mm of call] (gate) {kind in\\ \texttt{LLM\_KINDS}?};
+  \node[dbox=2.2cm,above right=2mm and 7mm of gate] (model) {local phi3 (Ollama)\\ or Mistral};
+  \node[dgood=2.2cm,below right=2mm and 7mm of gate] (rules) {deterministic\\ rules / templates};
+  \node[dacc=2.0cm,right=7mm of model] (ground) {grounding check};
+  \draw[darr] (call)--(gate);
+  \draw[darr] (gate.north) |- node[dlab,pos=0.25,left]{yes} (model.west);
+  \draw[darr] (gate.south) |- node[dlab,pos=0.25,left]{no} (rules.west);
+  \draw[darr] (model)--(ground);
+  \draw[darr] (ground.south) |- node[dlab,pos=0.3,right]{fails} (rules.east);
+\end{tikzpicture}}

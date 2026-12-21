@@ -1,0 +1,263 @@
+% =====================================================================
+\chapter{Testing}\label{ch:testing}
+
+\section{Strategy}
+
+The backend suite runs against a real PostgreSQL test database (the compose
+database, a separate schema), not an in-memory substitute: pgvector, JSONB queries,
+the audit chain's advisory lock and the migrations all behave exactly as in
+production. It runs in under a minute with \file{scripts/test-backend.sh}, which is
+what makes it run after every change.
+
+\begin{xltabular}{\textwidth}{@{}p{4.2cm} p{1.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily File} & \textbf{\sffamily Tests} & \textbf{\sffamily Covers} \\
+  \midrule\endhead
+  \file{test\_flow.py} & 6 & The full apply $\rightarrow$ score $\rightarrow$ shortlist $\rightarrow$ decision path. \\
+  \file{test\_security.py} & 18 & Verification, two-factor, password change, organization isolation, rate limits, magic links. \\
+  \file{test\_ai.py} & 21 & Parsing, extraction (including the real two-column CV case), injection, PII, scoring rules. \\
+  \file{test\_ai\_search.py} & 4 & Relevance floor, keyword fallback, external section, organizations and inbox. \\
+  \file{test\_providers.py} & 8 & Settings, empty values, the model allowlist, grounding of extracted jobs. \\
+  \file{test\_calibration.py} & 3 & The embedding calibration tooling. \\
+  \file{test\_interview.py} & 8 & Invite, consent, one question at a time, leaving, silent page, voice answer, erasure of audio, hybrid score. \\
+  \file{test\_interview\_logic.py} & 8 & Gap extraction, grounded question wording, credits, caps. \\
+  \file{test\_ml.py} & 5 & Features, training smoke test, provider guard, challenge set balance. \\
+  \file{test\_notifications.py} & 6 & Suppression list, idempotency, digest, reminders, instant alerts. \\
+  \file{test\_scraping.py} & 9 & robots.txt, blocking detection, JSON-LD parsing on real trimmed fixtures. \\
+  \file{test\_scrape\_runner.py} & 8 & Incremental crawl, dedup, expiry, health status. \\
+  \file{test\_external\_jobs.py} & 5 & Contract vocabulary, URL cleaning, dedup keys. \\
+  \file{test\_assistant.py}, \file{test\_agent.py} & 16, 9 & The recruiter assistant's tools and agent loop. \\
+  \bottomrule
+  \caption{The backend suite: 134 test functions in 15 files, 203 test cases once
+  parametrised, all passing.}\label{tab:tests}
+\end{xltabular}
+
+\begin{decision}{Every bug found live gets a test that fails without the fix}
+The weak interview that lowered a score, the empty setting that crashed start-up, the
+CV read as six years of experience, the interview that could be answered out of order:
+each has a regression test written against the real case, run red before the fix and
+green after it.
+\end{decision}
+
+\section{Beyond the backend suite}
+
+An end-to-end smoke test drives the main screens, an accessibility smoke test (axe-core)
+fails on critical violations, and a CI workflow runs the suites on every push. Every
+interface change in this project was additionally checked in a real browser before being
+reported done.
+
+\section{What is not covered}
+
+\begin{itemize}
+  \item No front-end unit tests: the interface is verified by the TypeScript build, the
+        end-to-end smoke test and manual use.
+  \item No load testing: the platform has been exercised by a handful of users, not by
+        hundreds at once.
+  \item Model quality on \emph{real} candidates: the measurement tools exist, the real
+        rated data does not yet.
+\end{itemize}
+
+% =====================================================================
+\chapter{Deployment and operations}\label{ch:deploy}
+
+\section{The services}
+
+\begin{xltabular}{\textwidth}{@{}p{1.6cm} p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Service} & \textbf{\sffamily Image} & \textbf{\sffamily Role} \\
+  \midrule\endhead
+  caddy & caddy:2-alpine & Public entry, automatic HTTPS, 12 MB body limit, HSTS. \\
+  web & built here (Node) & Next.js server. \\
+  api & built here (Python 3.12) & FastAPI; runs migrations at start. \\
+  embed & built here & bge-m3 service, memory limit 4 GB, model in a volume. \\
+  worker & same image as api & Celery, queues \code{scoring} and \code{low}, 2 processes. \\
+  beat & same image as api & The scheduler. \\
+  db & pgvector/pgvector:pg16 & Database, health-checked; data in a volume. \\
+  redis & redis:7-alpine & Queue and caches, append-only persistence. \\
+  clamav & clamav/clamav & Optional antivirus for uploads (profile \code{antivirus}). \\
+  \bottomrule
+  \caption{\file{docker-compose.yml} in full.}\label{tab:services}
+\end{xltabular}
+
+\section{Starting and changing it}
+
+\begin{lstlisting}[language={}]
+cp .env.example .env            # fill the secrets; never commit .env
+docker compose up -d --build    # migrations run when the api starts
+docker compose exec api python -m app.cli seed-demo     # optional demo data
+scripts/test-backend.sh         # the backend suite against the compose database
+\end{lstlisting}
+
+\begin{gotcha}{Images copy the code; they do not mount it}
+A code change only reaches a container after \code{docker compose build <service>}
+and \code{up -d}. On a machine with little memory, services must be built one at a
+time: parallel builds crashed Docker Desktop during the project.
+\end{gotcha}
+
+\section{Operating on a small machine}
+
+The development machine had about 20 GB of RAM shared between Windows, the browser,
+the local language model and a Docker virtual machine capped at 6 GB. Two incidents
+shaped the operating rules.
+
+\begin{gotcha}{Docker froze when the disk filled up}
+Successive image builds filled the build cache until drive C: had 4 MB free. Docker
+stopped answering, and a database backup was written incomplete. The fix was to free
+space only from this project's build cache and unused images --- after listing them,
+because another project's images lived on the same Docker --- restart Docker Desktop,
+and verify every backup by size before trusting it. The rule since then: check free
+disk before a rebuild, and never delete what cannot be attributed to this project.
+\end{gotcha}
+
+\begin{gotcha}{The local model and Docker compete for memory}
+With Docker using its 6 GB, phi3's default context did not fit in what remained. The
+derived \code{phi3-tm} model with a smaller context fixed it
+(Chapter~\ref{ch:llm}); the embedding container is capped at 4 GB and uses about 2.2 GB.
+\end{gotcha}
+
+% =====================================================================
+\chapter{Security, privacy and GDPR}\label{ch:security}
+
+\begin{xltabular}{\textwidth}{@{}p{3.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Concern} & \textbf{\sffamily Treatment} \\
+  \midrule\endhead
+  Passwords and sessions & argon2 hashes; signed \code{HttpOnly}, \code{SameSite=Lax} cookie; optional TOTP; other sessions signed out on password change. \\
+  Isolation & Every recruiter query scoped to the caller's organization; foreign ids answer 404. \\
+  Uploads & Real type check, size limit, optional antivirus, private storage. \\
+  Untrusted documents & Hidden-text removal, injection detection, PII redaction before model calls, verified quotes. \\
+  Abuse & Redis rate limits per IP and per e-mail on public writes; optional Cloudflare Turnstile. \\
+  Audit & Append-only, hash-chained log with an integrity check; listening to a recording is logged. \\
+  Consent & Separate consents for applying, the interview, and reuse of rated answers for training. \\
+  Rights & Export as JSON, erasure (files and recordings included), human review on request, contest of a decision. \\
+  Minimisation & No photo, birth date or nationality used or inferred; blind mode hides identity and voice. \\
+  Retention & 24 months after a job closes; erasure requests within 30 days. \\
+  Secrets & Only in \file{.env}, never committed; diffs scanned for keys before each commit. \\
+  \bottomrule
+  \caption{Security and data-protection measures.}\label{tab:security}
+\end{xltabular}
+
+\begin{decision}{A person decides, and the candidate can ask for one}
+No rejection is automatic. A candidate can request a human review of any application
+from their space; such an application can no longer be rejected in a batch. This is
+the GDPR right not to be subject to a decision based solely on automated processing,
+implemented as a feature rather than a promise.
+\end{decision}
+
+% =====================================================================
+\chapter{Limitations and future work}\label{ch:limits}
+
+\section{Known limitations}
+
+\begin{itemize}
+  \item \textbf{Model accuracy on real candidates is unknown.} The answer-quality model
+        and the ranking bench are validated on synthetic data.
+  \item \textbf{The local language model is small.} It only words questions and extracts
+        external offers; requirement judgement and the interview rubric use rules until a
+        stronger model (Mistral) is configured, and the recruiter assistant is disabled.
+  \item \textbf{Calibration used generated CVs.} Real CVs will have lower cosines; the
+        thresholds should be recalibrated on human-rated pairs
+        (\code{tm calibrate-embeddings --export-for-rating}).
+  \item \textbf{Two scrapable sites}, both oriented to internships and first jobs.
+  \item \textbf{No mail server configured} in development; the candidate space compensates.
+  \item \textbf{English interface only}; French and Arabic strings exist but are locked.
+\end{itemize}
+
+\section{Recommended next steps}
+
+\begin{enumerate}
+  \item Configure a stronger language model and remove the allowlist.
+  \item Collect recruiter-confirmed ratings with consent, and re-measure the
+        answer-quality model on them.
+  \item Recalibrate the semantic thresholds on 60 human-rated CV/job pairs.
+  \item Retry Anapec and Mjobs from another network; add sites only after the same
+        feasibility check.
+  \item Add saved jobs, external-job alerts and per-type e-mail preferences.
+\end{enumerate}
+
+% =====================================================================
+\chapter{Method and project management}\label{ch:method}
+
+\section{How the work was organised}
+
+The project started from a written specification (\emph{cahier des charges}, v1.3) and
+was delivered in short increments, each ending with a working, tested platform rather
+than a document. A shared task log (\file{TASKS.md}) and short reports in
+\file{agents/reports/} recorded every session: what was done, what was measured, what
+remained open.
+
+\begin{xltabular}{\textwidth}{@{}p{2.4cm} p{3.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily Increment} & \textbf{\sffamily Dates} & \textbf{\sffamily Content} \\
+  \midrule\endhead
+  1 & 9 -- 17 Nov 2026 & Specification; core platform (API, AI pipeline, score, shortlist, GDPR, Docker, CI); security work package; recruiter assistant. \\
+  2 & 7 -- 19 Dec 2026 & Fixes; search by CV and AI-search threshold; external jobs: web search, then joblia.ma and stagiaires.ma scrapers. \\
+  3 & 20 Dec 2026 & Daily scrapers with health; AI interview; answer-quality model; e-mail automation; bge-m3 switch; hybrid language model. \\
+  4 & 20 -- 21 Dec 2026 & Interface redesign; CV extraction fix on a real CV; candidate space; voice-to-voice interview. \\
+  \bottomrule
+  \caption{Increments, from the repository history (56 commits).}\label{tab:increments}
+\end{xltabular}
+
+\begin{decision}{AI-assisted development, with a human in charge of every decision}
+Much of the implementation was written with an AI coding assistant (Claude Code),
+which is visible in the commit history. Its use followed the same rule as the
+platform: the assistant proposed and implemented; we decided the scope, the trade-offs
+(paid versus local models, what may be deleted, which numbers may be presented) and
+verified every step on the running system. Standing rules --- no paid key without
+asking, scan every diff for secrets, never present synthetic accuracy as real --- were
+written into the project instructions so they applied in every session.
+\end{decision}
+
+\section{Team}
+
+\begin{table}[htbp]\centering
+\begin{tabularx}{\textwidth}{@{}p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Member} & \textbf{\sffamily Main contributions} \\
+  \midrule
+  Yassine Sinif & [to complete by the authors] \\
+  El Mehdi Benali & [to complete by the authors] \\
+  \bottomrule
+\end{tabularx}
+\caption{Who did what.}\label{tab:team}
+\end{table}
+
+% =====================================================================
+\chapter{Interface walkthrough}\label{ch:ui}
+
+Screenshots of the running platform. Figures whose file is not yet in
+\file{report/figures/} appear as labelled frames, so the document always compiles.
+
+\section{Public pages}
+
+\figslot{01-home.jpg}{The homepage: one search box with three modes --- describe what you
+want, search by CV, or filters.}{0.40}
+\figslot{02-jobs.jpg}{TalentMatch jobs: filters on the left, results on the right; each
+card shows city, work mode, contract and age.}{0.40}
+\figslot{03-external-jobs.jpg}{External jobs: the same three searches over offers found on
+other websites; cards open the original posting.}{0.40}
+
+\section{Candidate space}
+
+\figslot{04-candidate-overview.jpg}{Overview: an interview banner, the counters
+(applications, interviews, offers, selected, not selected) and recommendations.}{0.40}
+\figslot{05-candidate-profile.jpg}{Profile and CV: the extracted profile on the left, what
+was read from the CV on the right.}{0.40}
+\figslot{06-candidate-applications.jpg}{Applications, filterable by status, with interview
+markers.}{0.40}
+\figslot{07-application-detail.jpg}{One application: where it stands, the interview status
+and the timeline.}{0.40}
+\figslot{08-interviews.jpg}{Interviews: every interview with its Start button.}{0.40}
+\figslot{09-interview-intro.jpg}{The interview before it starts: number of questions,
+expected time, deadline, rules and consents.}{0.40}
+\figslot{10-interview-question.jpg}{One question at a time: read aloud, answered by voice or
+in writing.}{0.40}
+
+\section{Recruiter and admin}
+
+\figslot{11-recruiter-jobs.jpg}{Job posts with organization statistics.}{0.40}
+\figslot{12-recruiter-inbox.jpg}{The applications inbox across jobs, with score, status and
+AI-interview state.}{0.40}
+\figslot{13-recruiter-interview.jpg}{An application's interview panel: spoken answers with
+audio, transcript, rating and the model's opinion.}{0.40}
+\figslot{14-admin.jpg}{Administration: moderation, audit, AI supervision, sources, ML model.}{0.40}

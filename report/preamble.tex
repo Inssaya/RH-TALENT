@@ -1,0 +1,281 @@
+% =====================================================================
+%  Preamble for the TalentMatch PFA technical report.
+%  Layout adapted from the authors' earlier detailed report (same structure,
+%  same boxes, same diagram conventions), recoloured to the TalentMatch brand.
+%
+% =====================================================================
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.4cm,headheight=15pt]{geometry}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+% longtable alone has no stretchable X column and tabularx alone cannot break
+% across pages; xltabular provides both, which is what the reference tables in
+% this document need.
+\usepackage{xltabular}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{titletoc}
+\usepackage{caption}
+\usepackage{placeins}
+\usepackage{listings}
+\usepackage{tikz}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{calc,positioning,arrows.meta,fit,backgrounds,shapes.geometric}
+
+% ---------------------------------------------------------------- palette
+\definecolor{accent}{HTML}{2C4FD6}   % TalentMatch brand-600
+\definecolor{ink}{HTML}{16191D}
+\definecolor{ink2}{HTML}{55606B}
+\definecolor{ink3}{HTML}{8A929B}
+\definecolor{rule}{HTML}{DCDFE3}
+\definecolor{good}{HTML}{2E7D5B}
+\definecolor{warn}{HTML}{B4341F}
+\definecolor{codebg}{HTML}{F7F8F9}
+
+% ------------------------------------------------------------- wordmark
+% Text only: the platform's rule is "no logos", so the cover carries the name in type.
+\newcommand{\tmmark}[1][14pt]{%
+  {\fontsize{#1}{#1}\selectfont\bfseries\sffamily
+   \textcolor{ink}{Talent}\textcolor{accent}{Match}}%
+}
+
+\newcommand{\curverule}[2][accent]{%
+  \begin{tikzpicture}[baseline]
+    \draw[#1,line width=1.1pt,line cap=round]
+      (0,0) .. controls (#2*0.30,0.16) and (#2*0.70,-0.16) .. (#2,0);
+  \end{tikzpicture}%
+}
+
+% --------------------------------------------------------------- headings
+% Chapters carry a large muted numeral above the title; sections and below use
+% plain decimal numbering (2.3.1), which is what a reference document needs —
+% every heading must be quotable in a review comment.
+\titleformat{\chapter}[display]
+  {\normalfont\sffamily\color{ink}}
+  {\vspace{-1.2cm}\flushright\fontsize{56}{56}\selectfont\bfseries
+   \textcolor{accent!22}{\thechapter}}
+  {-0.4cm}
+  {\Huge\bfseries\raggedright}
+  [\vspace{0.35em}\textcolor{accent}{\rule{\textwidth}{1.2pt}}]
+\titlespacing*{\chapter}{0pt}{0pt}{2.2em}
+
+\titleformat{\section}
+  {\normalfont\large\bfseries\sffamily\color{ink}}
+  {\textcolor{accent}{\thesection}}{0.7em}{}
+  [\vspace{-0.5em}\textcolor{rule}{\rule{\textwidth}{0.5pt}}]
+\titleformat{\subsection}
+  {\normalfont\normalsize\bfseries\sffamily\color{ink2}}
+  {\textcolor{accent}{\thesubsection}}{0.6em}{}
+\titleformat{\subsubsection}
+  {\normalfont\small\bfseries\sffamily\color{ink2}}
+  {\thesubsubsection}{0.55em}{}
+\titlespacing*{\section}{0pt}{1.7em}{0.8em}
+\titlespacing*{\subsection}{0pt}{1.2em}{0.45em}
+\titlespacing*{\subsubsection}{0pt}{1.0em}{0.35em}
+
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+
+% Chapters I-X in Roman numerals, then plain Arabic from 11 onward — a
+% deliberate editorial choice for the table of contents (and, so the book
+% stays internally consistent, everywhere else a chapter number is shown:
+% the opening-page numeral, the running head, and any Chapter~\ref{...} in
+% body text).
+%
+% Roman applies to the CHAPTER NUMBER ONLY, matching the authors' earlier report
+% convention (Section = Roman, Subsection = plain "1.1"/"1.2"). Everything one
+% level down or deeper — section, subsection, subsubsection, and the float
+% numbering below — is pinned to \arabic{chapter} explicitly rather than
+% inheriting \thechapter, so a section under Chapter IV reads "4.1", never
+% "IV.1", and a diagram there is "Figure 4.2", never "Figure IV.2". Without
+% this override the report-class default (\thesection = \thechapter.\arabic
+% {section}) would drag the Roman numeral one level too far down.
+\renewcommand{\thechapter}{%
+  \ifnum\value{chapter}<11 \Roman{chapter}\else\arabic{chapter}\fi
+}
+\renewcommand{\thesection}{\arabic{chapter}.\arabic{section}}
+\renewcommand{\thesubsection}{\arabic{chapter}.\arabic{section}.\arabic{subsection}}
+\renewcommand{\thesubsubsection}{\arabic{chapter}.\arabic{section}.\arabic{subsection}.\arabic{subsubsection}}
+
+% Figures and tables numbered per chapter (Figure 3.5), matching the project's
+% existing design documents.
+\numberwithin{figure}{chapter}
+\numberwithin{table}{chapter}
+\renewcommand{\thefigure}{\arabic{chapter}.\arabic{figure}}
+\renewcommand{\thetable}{\arabic{chapter}.\arabic{table}}
+\captionsetup{font=small,labelfont={bf,sf,color=accent},textfont=it,
+              width=0.92\textwidth}
+
+% Flush pending floats at every section, so a figure cannot overtake the
+% heading that introduces it.
+\let\plainsection\section
+\renewcommand{\section}{\FloatBarrier\plainsection}
+
+% ------------------------------------------------------ table of contents
+\titlecontents{chapter}[0em]
+  {\vspace{0.9em}\sffamily\bfseries\large\color{ink}}
+  {\textcolor{accent}{\thecontentslabel}\hspace{0.8em}}{}
+  {\hspace{0.6em}\titlerule*[0.6pc]{\color{rule}.}\contentspage}
+\titlecontents{section}[1.6em]
+  {\vspace{0.25em}\sffamily\color{ink2}}
+  {\textcolor{accent!75}{\thecontentslabel}\hspace{0.7em}}{}
+  {\hspace{0.5em}\titlerule*[0.6pc]{\color{rule}.}\contentspage}
+\titlecontents{subsection}[3.6em]
+  {\vspace{0.05em}\small\color{ink3}}
+  {\thecontentslabel\hspace{0.6em}}{}
+  {\hspace{0.5em}\titlerule*[0.6pc]{\color{rule}.}\small\contentspage}
+
+% titletoc takes over the contents machinery entirely and only knows the
+% sectioning units by default. Float lists need BOTH halves: \contentsuse to
+% say which file each entry type lives in, and \titlecontents to format it.
+% Without the first, \@starttoc{lof} fails with a bare "perhaps a missing
+% \item" that points at the generated .lof rather than at the real cause.
+\contentsuse{figure}{lof}
+\contentsuse{table}{lot}
+\titlecontents{figure}[1.9em]
+  {\vspace{0.15em}\small\color{ink2}}
+  {\textcolor{accent!75}{\thecontentslabel}\hspace{0.8em}}{}
+  {\hspace{0.5em}\titlerule*[0.6pc]{\color{rule}.}\small\contentspage}
+\titlecontents{table}[1.9em]
+  {\vspace{0.15em}\small\color{ink2}}
+  {\textcolor{accent!75}{\thecontentslabel}\hspace{0.8em}}{}
+  {\hspace{0.5em}\titlerule*[0.6pc]{\color{rule}.}\small\contentspage}
+
+% -------------------------------------------------------- page furniture
+% Attribution sits in the footer of the body pages only. The cover and the
+% front matter carry it already, in full; repeating it there would be noise.
+\newcommand{\pagefooter}{%
+  \footnotesize\sffamily\textcolor{ink3}{Yassine Sinif \& El Mehdi Benali --- PFA, EMSI}}
+
+\renewcommand{\headrule}{\hbox to\headwidth{\color{rule}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{rule}\leaders\hrule height \footrulewidth\hfill}}
+
+% Each style is defined through \fancypagestyle, INCLUDING `fancy` itself.
+% That matters: \fancyhf{} inside any style definition clears fancyhdr's
+% fields globally when that style is activated, so a `fancy` configured once
+% with bare \lhead/\lfoot loses its fields the moment another style is used
+% and never gets them back. Defining `fancy` as a style re-applies them on
+% every activation. (Symptom when this is wrong: the footer appears only on
+% chapter-opening pages, which use `plain` and therefore re-set their own.)
+\fancypagestyle{fancy}{%
+  \fancyhf{}%
+  \lhead{\footnotesize\sffamily\textcolor{ink3}{\nouppercase{\leftmark}}}%
+  \lfoot{\pagefooter}%
+  \rfoot{\footnotesize\sffamily\textcolor{ink3}{\thepage}}%
+  \renewcommand{\headrulewidth}{0.5pt}%
+  \renewcommand{\footrulewidth}{0.5pt}%
+}
+% A chapter's opening page: keeps the attribution footer, drops the header.
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \lfoot{\pagefooter}%
+  \rfoot{\footnotesize\sffamily\textcolor{ink3}{\thepage}}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0.5pt}%
+}
+% Front matter (contents, figures, tables, abbreviations) carries neither: the
+% cover states the authorship, and a running credit there would be clutter.
+\fancypagestyle{frontmatter}{%
+  \fancyhf{}%
+  \rfoot{\footnotesize\sffamily\textcolor{ink3}{\thepage}}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0pt}%
+}
+\renewcommand{\chaptermark}[1]{\markboth{\thechapter.\ #1}{}}
+\pagestyle{fancy}
+
+% ---------------------------------------------------------------- figures
+\newcommand{\shot}[2]{%
+  \IfFileExists{figures/#1}{%
+    \includegraphics[width=\linewidth,height=#2\textheight,keepaspectratio]{figures/#1}%
+  }{%
+    \setlength{\fboxrule}{0.6pt}\setlength{\fboxsep}{0pt}%
+    \textcolor{rule}{\fbox{%
+      \begin{minipage}[c][#2\textheight][c]{\linewidth}
+        \centering\color{ink3}\ttfamily\small figures/#1\\[4pt]
+        \normalfont\itshape\footnotesize\figmissing
+      \end{minipage}}}%
+  }%
+}
+\newcommand{\figslot}[3]{%
+  \begin{figure}[htbp]\centering
+    \begin{minipage}{0.97\linewidth}\centering\shot{#1}{#3}\end{minipage}
+    \caption{#2}
+  \end{figure}}
+\newcommand{\figpair}[3]{%
+  \begin{figure}[htbp]\centering
+    \begin{minipage}[c]{0.475\linewidth}\centering\shot{#1}{0.30}\end{minipage}\hfill
+    \begin{minipage}[c]{0.475\linewidth}\centering\shot{#2}{0.30}\end{minipage}
+    \caption{#3}
+  \end{figure}}
+
+% ------------------------------------------------------------- code blocks
+\lstdefinestyle{hz}{
+  basicstyle=\ttfamily\scriptsize\color{ink},
+  backgroundcolor=\color{codebg},
+  frame=leftline, framerule=1.4pt, rulecolor=\color{accent!55},
+  framesep=7pt, xleftmargin=10pt,
+  keywordstyle=\color{accent}\bfseries,
+  commentstyle=\color{ink3}\itshape,
+  stringstyle=\color{good},
+  showstringspaces=false, breaklines=true, breakatwhitespace=true,
+  tabsize=2, columns=fullflexible, upquote=true,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1 {ê}{{\^e}}1 {ç}{{\c c}}1
+           {É}{{\'E}}1 {î}{{\^\i}}1 {ô}{{\^o}}1 {û}{{\^u}}1 {—}{{---}}1
+           {→}{{$\rightarrow$}}1 {≥}{{$\geq$}}1 {≈}{{$\approx$}}1 {×}{{$\times$}}1,
+}
+\lstset{style=hz}
+
+% A boxed aside for design decisions and warnings — the two things a reader of
+% a reference document actually hunts for.
+\newenvironment{decision}[1]
+  {\par\medskip\noindent\begin{tikzpicture}\node[draw=accent!45,line width=0.8pt,
+     rounded corners=6pt,fill=accent!4,inner sep=9pt,text width=\dimexpr\textwidth-22pt\relax]
+     \bgroup\small{\sffamily\bfseries\color{accent}#1}\par\vspace{3pt}}
+  {\egroup;\end{tikzpicture}\par\medskip}
+
+\newenvironment{gotcha}[1]
+  {\par\medskip\noindent\begin{tikzpicture}\node[draw=warn!45,line width=0.8pt,
+     rounded corners=6pt,fill=warn!4,inner sep=9pt,text width=\dimexpr\textwidth-22pt\relax]
+     \bgroup\small{\sffamily\bfseries\color{warn}#1}\par\vspace{3pt}}
+  {\egroup;\end{tikzpicture}\par\medskip}
+
+% ------------------------------------------------------------------ cover
+\newcommand{\coverbackdrop}{%
+  \begin{tikzpicture}[remember picture,overlay]
+    \begin{scope}
+      \clip (current page.south west) rectangle (current page.north east);
+      \fill[accent!9]  (current page.north east) circle (7.6cm);
+      \fill[accent!15] (current page.north east) circle (4.2cm);
+      \fill[ink!4]          (current page.south west) circle (8.6cm);
+      \foreach \r in {2.9,3.75,4.6}{%
+        \draw[accent!22,line width=0.6pt]
+          ($(current page.east)+(0,-1.1cm)$) circle (\r);}
+    \end{scope}
+  \end{tikzpicture}%
+}
+
+\newcommand{\inforow}[2]{\textcolor{ink3}{\footnotesize\sffamily #1} & {\sffamily\small #2} \\[3pt]}
+
+\setlist[itemize]{leftmargin=1.25em,itemsep=2.5pt,topsep=4pt}
+\setlist[enumerate]{leftmargin=1.5em,itemsep=2.5pt,topsep=4pt}
+\setlist[description]{leftmargin=0pt,itemsep=4pt,topsep=4pt,font=\sffamily\bfseries\color{ink}}
+
+\renewcommand{\arraystretch}{1.15}
+
+% Inline code, file paths and identifiers.
+% Identifiers may break after an underscore or a slash, so a long name never runs into the margin.
+\newcommand{\breakable}{\renewcommand{\_}{\textunderscore\allowbreak}}
+\DeclareRobustCommand{\code}[1]{{\ttfamily\small\breakable #1}}
+\DeclareRobustCommand{\file}[1]{{\ttfamily\small\color{ink2}\breakable #1}}
+\setlength{\emergencystretch}{3em}

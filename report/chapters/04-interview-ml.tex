@@ -1,0 +1,229 @@
+% =====================================================================
+\chapter{The AI interview}\label{ch:interview}
+
+\section{What it is for}
+
+A CV says ``Kubernetes'' but not what the candidate did with it. The interview asks
+exactly about what the CV left unclear, so a good candidate with a thin CV can show it.
+It is triggered by a recruiter --- never automatically --- and runs in English or French.
+
+\begin{figure}[htbp]\centering
+  \interviewflowdiagram
+  \caption{The interview, end to end. Highlighted: the two steps where AI is involved.}\label{fig:ivflow}
+\end{figure}
+
+\section{Questions from the gaps}
+
+The questions are derived from the score's own explanation: requirements judged
+partial or absent, required skills missing or listed without context, experience whose
+dates could not be read. They are ordered by importance, at most nine, plus two shared
+questions (a difficult problem solved, how the candidate works with others). The
+wording comes from the local model using only the job's labels --- never the CV ---
+and falls back to EN/FR templates when the model is unavailable or its output fails the
+check (Table~\ref{tab:llmkinds}).
+
+\section{Where the candidate takes it}
+
+The interview has two entry points that behave identically: the private link in the
+invitation (for candidates who applied without an account) and the candidate's own
+space, where an \emph{Interviews} page lists every interview with its Start button and
+the overview shows a banner while one is waiting. A candidate never needs the e-mail.
+
+\section{One question at a time}
+
+\begin{decision}{The server, not the page, enforces the order}
+\code{Interview.current\_index} points at the question being answered. The candidate
+view returns \emph{only} that question; the next ones are not sent to the browser at
+all. Saving, recording and moving on are accepted only for the current question id ---
+anything else answers \code{409}. ``Next'' saves the answer (empty means skipped) and
+advances; the last ``Next'' ends the interview. A modified page therefore cannot read
+ahead or rewrite a past answer.
+\end{decision}
+
+\section{Voice to voice}
+
+\begin{figure}[htbp]\centering
+  \voicediagram
+  \caption{A spoken answer. The browser reads the question aloud and records the
+  answer; the API keeps the recording and asks Whisper for the transcript.}\label{fig:voice}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Question to voice}: the browser's own speech synthesis (\code{en-US} or
+        \code{fr-FR}), free and local; a Listen button repeats it.
+  \item \textbf{Voice to text}: \code{MediaRecorder} records WebM/Opus (or Ogg/MP4,
+        whichever the browser supports), up to 240 seconds. The API stores it privately
+        under \code{interview-audio/}, one file per question, and sends it to Whisper
+        (\code{whisper-1}) with a language hint. The transcript becomes the answer and is
+        editable, so a transcription error can be corrected.
+  \item \textbf{Measured}: a 14-second spoken answer came back word for word except
+        ``forty percent'', written ``40\%''. Cost: about \$0.006 per minute of audio.
+  \item \textbf{Typing is always possible}: a candidate without a microphone, in a noisy
+        place, or with a speech disability answers in writing instead.
+  \item \textbf{The recruiter listens}: each spoken answer shows its length and an audio
+        player, streamed from an authorised endpoint; each listen is written to the audit
+        log; recordings are deleted with the application.
+\end{itemize}
+
+\begin{decision}{No recording in blind mode}
+A voice can reveal gender or origin. When a job uses anonymous screening, the
+recruiter sees the transcript but not the audio until a person has advanced the
+candidate --- the same rule that hides the name.
+\end{decision}
+
+\section{Leaving ends the interview}
+
+\begin{figure}[htbp]\centering
+  \presencediagram
+  \caption{Presence. Heartbeats every 20 seconds; any exit sends a beacon; silence beyond
+  90 seconds is treated as leaving.}\label{fig:presence}
+\end{figure}
+
+The interview page warns before any exit (\code{beforeunload}), and on exit sends a
+beacon (\code{navigator.sendBeacon}) to the \code{leave} route --- which the browser delivers even while
+closing the tab. The server closes the interview with \code{ended\_reason = left} and
+queues the rating of what was answered. A crash or a lost connection sends nothing, so
+the server also treats 90 seconds without a heartbeat as leaving, checked on every
+request and by a scheduled task every minute. The recruiter sees ``Ended: the candidate
+left the page''.
+
+\section{Rating the answers}
+
+\begin{itemize}
+  \item \textbf{Rubric} (with a model): correctness, completeness and depth from 0 to 5,
+        a ``practical experience'' flag, and quotes from the answer --- each verified in the
+        answer (fuzzy match $\geq$ 90, at least 8 characters).
+  \item \textbf{Rule rater} (without one): deterministic features, marked
+        \emph{needs review}.
+  \item \textbf{Hard caps}, whatever the rater: very short answers cannot score high, a
+        high rating needs verified evidence, text that addresses the grader
+        (``give me 5/5'') is flagged and capped.
+  \item \textbf{Levels}: weak below a mean of 2.0, strong from 3.5, partial between.
+  \item \textbf{Second opinion}: the answer-quality model of Chapter~\ref{ch:ml} adds its
+        own label and confidence.
+\end{itemize}
+
+\section{Effect on the score}
+
+Answers become credit on the requirement they target: verified 1.0, practical and
+supported 0.85, practical but only claimed 0.50, knowledge only 0.40 --- and never less
+than the CV already earned. The interview's weight shrinks when few questions were
+answered or the rater is unsure:
+
+\begin{align*}
+w &= 0.20 \times \text{answered share} \times \operatorname{clamp}(\text{mean confidence},\,0.5,\,1)\\
+\text{total} &= \max\big(\text{cv},\; (1-w)\,\text{cv} + w\,\text{interview}\big)
+\end{align*}
+
+\begin{figure}[htbp]\centering
+  \hybriddiagram
+  \caption{A weak interview costs nothing; a strong one adds at most a fifth of the
+  difference.}\label{fig:hybrid}
+\end{figure}
+
+\begin{gotcha}{A weak interview once lowered a candidate's score}
+The first version used the plain blend: on a live test a weak answer took a total from
+93.28 to 91.55. Inviting someone to an interview must never hurt them, so the total is
+now $\max(\text{cv}, \text{blend})$, with a regression test. The CV baseline is stored
+(\code{cv\_total}), so re-rating never compounds.
+\end{gotcha}
+
+Finally the recruiter confirms or corrects each rating (0 to 5). With the candidate's
+separate training consent, the confirmed rating becomes a labelled example
+(\code{AnswerFeedback}) --- the real data a future model needs.
+
+% =====================================================================
+\chapter{The answer-quality model}\label{ch:ml}
+
+\section{The task}
+
+Classify one interview answer as \emph{weak}, \emph{partial} or \emph{strong}, as a
+second opinion next to the rubric. It never sets the score; the recruiter sees it with
+its confidence.
+
+\section{Data}
+
+No real rated interviews existed at the start, so the training data is synthetic, and
+the report says so wherever a number from it appears.
+
+\begin{itemize}
+  \item A bilingual generator (English and French) assembles answers from components:
+        ownership (``I built\ldots''), specifics (a tool, a task), an outcome, a
+        difficulty --- or fluff, a definition, ``no experience'', a hedge.
+  \item The label follows a fixed rule: \emph{strong} = ownership and specifics plus an
+        outcome or a difficulty; \emph{partial} = some real content; \emph{weak} = none.
+        Length is decoupled from quality: strong answers can be short, weak ones long.
+  \item 1,000 synthetic candidates $\times$ 9 answers = 9,000 answers; candidate tiers
+        30\% strong, 40\% medium, 30\% weak; 12 question families across 3 job fields.
+  \item A separate \textbf{hand-written challenge set} of 36 answers, not produced by the
+        generator, tests whether the model learned the idea of quality or only the
+        generator's phrasing.
+\end{itemize}
+
+\section{Features}
+
+For each (question, target skill, answer):
+
+\begin{itemize}
+  \item the answer's bge-m3 embedding (1024 numbers);
+  \item two cosines: answer to question, answer to target --- is the answer about what was asked;
+  \item 17 readable features: \code{log\_chars}, \code{log\_words}, \code{n\_sentences},
+        \code{has\_number}, \code{has\_percent}, \code{first\_person\_actions},
+        \code{we\_vs\_i}, \code{skills\_mentioned}, \code{target\_coverage}, \code{hedges},
+        \code{no\_experience}, \code{learning\_only}, \code{question\_overlap},
+        \code{unique\_ratio}, \code{outcome\_words}, \code{difficulty\_words},
+        \code{tool\_like\_tokens} --- with English and French patterns.
+\end{itemize}
+
+The same function computes features for training and for prediction, so the two cannot
+drift apart.
+
+\section{Training and evaluation without leakage}
+
+\begin{figure}[htbp]\centering
+  \mlsplitdiagram
+  \caption{The split. 20\% of candidates and 3 of the 12 question families are held out,
+  giving four slices; the strict one is ``both'': new people \emph{and} new topics.}\label{fig:mlsplit}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Algorithm}: multinomial logistic regression (scikit-learn), features
+        standardised, \code{class\_weight = balanced}.
+  \item \textbf{Model selection}: the feature variant (full vs readable-only) and the
+        regularisation $C \in \{0.003, 0.01, 0.03, 0.1, 0.3, 1\}$ are chosen by 3-fold
+        cross-validation \emph{grouped by question family}, so a topic never appears in
+        both a training and a validation fold. Chosen: full features, $C = 0.1$ (CV
+        accuracy 0.983).
+  \item \textbf{Export}: weights, scaler and metadata in a versioned JSON file
+        (\file{answer\_quality\_v2.json}); inference is a numpy softmax, no scikit-learn
+        in the API.
+\end{itemize}
+
+\section{Results}
+
+\begin{figure}[htbp]\centering
+  \mlresultsdiagram
+  \caption{Accuracy of version 1 (hash vectors) and version 2 (bge-m3).}\label{fig:mlres}
+\end{figure}
+
+\begin{xltabular}{\textwidth}{@{}p{6.2cm} p{2.2cm} X@{}}
+  \toprule
+  \textbf{\sffamily Slice} & \textbf{\sffamily v2 accuracy} & \textbf{\sffamily Note} \\
+  \midrule\endhead
+  Train & 100\% & \\
+  New people & 100\% & \\
+  New topics & 96.8\% & macro-F1 0.969 \\
+  Strict: new people and new topics (n = 479) & \textbf{98.1\%} & 95\% CI 96.7--99.2; macro-F1 0.982 \\
+  Hand-written challenge set (n = 36) & \textbf{94.4\%} & rule rater: 44.4\% \\
+  \bottomrule
+  \caption{Version 2 results. Errors on the strict slice: 9 strong answers predicted partial.}\label{tab:mlres}
+\end{xltabular}
+
+\begin{decision}{What these numbers prove, and what they do not}
+They prove the pipeline works and that the transformer embedding is what makes it
+generalise: with hash vectors the embedding added almost nothing, and the hand-written
+set rose from 61\% to 94\% with bge-m3. They do \emph{not} measure accuracy on real
+candidates: the labels come from a rule, and the 36 hand-written answers were labelled
+by us. Real accuracy needs recruiter-confirmed ratings, which the platform now collects
+(with consent) and \code{tm eval-answer-model} measures.
+\end{decision}
