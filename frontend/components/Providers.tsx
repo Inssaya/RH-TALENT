@@ -16,9 +16,10 @@ type Ctx = {
 const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppCtx);
 
-export default function Providers({ initialLocale, children }: { initialLocale: Locale; children: React.ReactNode }) {
+export default function Providers({ initialLocale, initialUser, children }: { initialLocale: Locale; initialUser?: User | null; children: React.ReactNode }) {
   const [locale, setLoc] = useState<Locale>(initialLocale);
-  const [user, setUser] = useState<User | null | undefined>(undefined);
+  // known from the server on first paint (no navigation jump); still re-checked on the client
+  const [user, setUser] = useState<User | null | undefined>(initialUser);
 
   const refresh = useCallback(async () => {
     try {

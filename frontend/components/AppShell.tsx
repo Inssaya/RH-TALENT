@@ -99,19 +99,19 @@ export default function AppShell({ area, children }: { area: Area; children: Rea
     </div>
   );
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[248px_1fr]">
-      <aside className="sticky top-0 hidden h-screen flex-col border-e border-slate-200 bg-white lg:flex">
+    <div className="min-h-screen md:grid md:grid-cols-[232px_1fr] lg:grid-cols-[248px_1fr]">
+      <aside className="sticky top-0 hidden h-screen flex-col border-e border-slate-200 bg-white md:flex">
         <div className="flex h-16 items-center px-6"><Logo href={HOME[area]} /></div>
         {nav}{account}
       </aside>
       <div className="flex min-w-0 flex-col">
-        <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:hidden">
+        <div className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur md:hidden">
           <Logo href={HOME[area]} />
           <button className="btn-ghost p-2" aria-label={t("Menu")} aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? <IconX className="h-5 w-5" /> : <IconMenu className="h-5 w-5" />}
           </button>
         </div>
-        {open && <div className="flex flex-col border-b border-slate-200 bg-white lg:hidden">{nav}{account}</div>}
+        {open && <div className="flex flex-col border-b border-slate-200 bg-white md:hidden">{nav}{account}</div>}
         <VerifyBanner />
         <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 lg:px-10">{children}</main>
       </div>
