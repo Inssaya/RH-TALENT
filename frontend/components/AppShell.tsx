@@ -7,7 +7,7 @@ import { Logo } from "./layout";
 import LanguageSelect from "./nav/LanguageSelect";
 import VerifyBanner from "./VerifyBanner";
 import {
-  IconBriefcase, IconBuilding, IconGlobe, IconHome, IconInbox, IconLightbulb, IconLock, IconLogOut, IconMenu,
+  IconBriefcase, IconBuilding, IconGlobe, IconHome, IconInbox, IconLightbulb, IconLock, IconLogOut, IconMenu, IconMic,
   IconPlus, IconSearch, IconSettings, IconShield, IconUser, IconX,
 } from "./icons";
 
@@ -20,6 +20,7 @@ const NAV: Record<Area, Group[]> = {
     { items: [
       { href: "/candidate", label: "Overview", Icon: IconHome },
       { href: "/candidate/applications", label: "Applications", Icon: IconInbox },
+      { href: "/candidate/interviews", label: "Interviews", Icon: IconMic },
       { href: "/candidate/profile", label: "Profile and CV", Icon: IconUser },
       { href: "/candidate/privacy", label: "Data and privacy", Icon: IconLock },
     ] },
