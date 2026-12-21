@@ -19,6 +19,7 @@ celery.conf.update(
                  "app.tasks.scrape_site": {"queue": "low"}},
     beat_schedule={
         "pending-rejections": {"task": "app.tasks.pending_rejections", "schedule": 60.0},
+        "abandoned-interviews": {"task": "app.tasks.abandoned_interviews", "schedule": 60.0},
         "retention-purge": {"task": "app.tasks.retention", "schedule": crontab(hour=3, minute=17)},
         "job-alerts": {"task": "app.tasks.alerts", "schedule": crontab(day_of_week=1, hour=7, minute=40)},
         "stale-application-nudges": {"task": "app.tasks.stale_application_nudges",
@@ -152,6 +153,24 @@ def pull_external_jobs():
 def evaluate_interview(interview_id: str):
     from .interview_service import evaluate_interview as run
     return _run(run, interview_id)
+
+
+@celery.task(name="app.tasks.abandoned_interviews")
+def abandoned_interviews():
+    """End interviews whose page stopped sending heartbeats (the candidate left), then rate them."""
+    def body(db):
+        from sqlalchemy import select
+        from . import interview_service as svc
+        from .models import Interview
+        ended = []
+        for iv in db.scalars(select(Interview).where(Interview.status == "started")).all():
+            if svc.left(iv) and svc.finish(db, iv, "left"):
+                ended.append(str(iv.id))
+        db.commit()
+        for i in ended:
+            enqueue(evaluate_interview, i)
+        return len(ended)
+    return _run(body)
 
 
 @celery.task(name="app.tasks.scrape_site", soft_time_limit=2400, time_limit=2700)

@@ -452,6 +452,31 @@ def reevaluate_interview(app_id: str, ctx: OrgContext = Depends(org_context), db
     return {"interview": svc.recruiter_view(app, iv)}
 
 
+@router.get("/applications/{app_id}/interview/answers/{answer_id}/audio")
+def interview_audio(app_id: str, answer_id: str, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    from ..models import InterviewAnswer, InterviewQuestion
+    app = get_app(db, ctx, app_id)
+    if svc.blind_active(app):
+        raise HTTPException(403, "Anonymous screening is on: the recording is available once you advance this candidate")
+    iv = _app_interview(db, app)
+    if iv is None:
+        raise HTTPException(404, "No recording for this answer")
+    try:
+        aid = uuid.UUID(answer_id)
+    except ValueError:
+        raise HTTPException(404, "Not found") from None
+    a = db.scalar(select(InterviewAnswer).join(InterviewQuestion, InterviewQuestion.id == InterviewAnswer.question_id)
+                  .where(InterviewAnswer.id == aid, InterviewQuestion.interview_id == iv.id))
+    if not a or not a.audio_key:
+        raise HTTPException(404, "No recording for this answer")
+    audit.log(db, "interview.audio_listened", actor=ctx.user, resource=f"application:{app.id}", organization_id=ctx.org.id,
+              payload={"answer": str(a.id)})
+    db.commit()
+    return Response(storage.get(a.audio_key), media_type=a.audio_mime or "audio/webm",
+                    headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/applications/{app_id}/cv")
 def download_cv(app_id: str, request: Request, ctx: OrgContext = Depends(org_context), db: Session = Depends(get_db)):
     app = get_app(db, ctx, app_id)

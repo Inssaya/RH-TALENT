@@ -1,5 +1,6 @@
 """AI interview workflow: invite (recruiter) -> start/answer/complete (candidate) -> evaluate -> rate (recruiter)."""
 import hashlib
+import logging
 from datetime import timedelta
 
 from fastapi import HTTPException
@@ -25,6 +26,8 @@ from .models import (
 )
 from .services import issue_magic_link, refresh_shortlist
 
+log = logging.getLogger("tm.interview")
+
 INVITE_DAYS = 7
 MAX_ANSWER_CHARS = 4000
 BLIND_STATUSES = ("new", "shortlisted", "rejected")
@@ -47,10 +50,39 @@ def _expired(iv: Interview) -> bool:
     return iv.status in ("invited", "started") and iv.expires_at < now()
 
 
+ABANDON_SECONDS = 90  # no heartbeat from the interview page for this long = the candidate left
+
+
 def _sync_status(iv: Interview) -> Interview:
     if _expired(iv):
         iv.status = "expired"
     return iv
+
+
+def left(iv: Interview) -> bool:
+    """True when a started interview has had no heartbeat for ABANDON_SECONDS (tab closed, browser crashed...)."""
+    from datetime import timedelta
+    return iv.status == "started" and iv.last_seen_at is not None and iv.last_seen_at < now() - timedelta(seconds=ABANDON_SECONDS)
+
+
+def finish(db: Session, iv: Interview, reason: str) -> bool:
+    """End a started interview with whatever was answered so far. Returns True when it was ended now (the caller
+    then commits and queues the evaluation)."""
+    _sync_status(iv)
+    if iv.status != "started":
+        return False
+    iv.status, iv.completed_at, iv.ended_reason = "completed", now(), reason
+    db.flush()
+    return True
+
+
+def _current(iv: Interview, question_id: str) -> InterviewQuestion:
+    _sync_status(iv)
+    if iv.status != "started" or left(iv):
+        raise HTTPException(409, "The interview is not open for answers")
+    if iv.current_index >= len(iv.questions) or str(iv.questions[iv.current_index].id) != question_id:
+        raise HTTPException(409, "This question is closed: the interview moves forward one question at a time")
+    return iv.questions[iv.current_index]
 
 
 # ------------------------------------------------------------------ recruiter side
@@ -108,7 +140,8 @@ def recruiter_view(app: Application, iv: Interview | None) -> dict | None:
         rows.append({
             "id": str(q.id), "ordinal": q.ordinal, "kind": q.kind, "text": q.text, "target": q.target_label,
             "target_type": q.target_type, "cv_state": q.cv_state,
-            "answer": {"id": str(a.id), "text": text(a.text)} if a else None,
+            "answer": {"id": str(a.id), "text": text(a.text), "input_mode": a.input_mode,
+                       "audio": bool(a.audio_key) and not blind, "seconds": a.audio_seconds} if a else None,
             "evaluation": None if e is None else {
                 "source": e.source, "correctness": e.correctness, "completeness": e.completeness, "depth": e.depth,
                 "practical": e.practical, "level": ev_mod.level(e), "confidence": e.confidence, "needs_review": e.needs_review,
@@ -121,7 +154,7 @@ def recruiter_view(app: Application, iv: Interview | None) -> dict | None:
     return {"id": str(iv.id), "status": iv.status, "language": iv.language, "question_source": iv.question_source,
             "invited_at": iv.invited_at.isoformat(), "expires_at": iv.expires_at.isoformat(),
             "completed_at": iv.completed_at.isoformat() if iv.completed_at else None,
-            "consent_training": iv.consent_training, "questions": rows,
+            "consent_training": iv.consent_training, "questions": rows, "ended_reason": iv.ended_reason,
             "score": {"total": s.total, "cv_total": s.cv_total, "interview_total": s.interview_total,
                       "weight": (s.detail or {}).get("interview", {}).get("weight")} if s and s.cv_total is not None else None}
 
@@ -170,13 +203,20 @@ def _category(app: Application) -> str:
 
 # ------------------------------------------------------------------ candidate side
 def candidate_view(app: Application, iv: Interview) -> dict:
+    """What the candidate sees: only the current question (the next ones stay hidden), and progress."""
     _sync_status(iv)
     done = {q.id for q in iv.questions if q.answer and q.answer.text.strip()}
+    cur = None
+    if iv.status == "started" and iv.current_index < len(iv.questions):
+        q = iv.questions[iv.current_index]
+        cur = {"id": str(q.id), "ordinal": q.ordinal, "text": q.text, "answer": q.answer.text if q.answer else "",
+               "has_audio": bool(q.answer and q.answer.audio_key)}
+    from .ai import speech
     return {"status": iv.status, "language": iv.language, "expires_at": iv.expires_at.isoformat(),
             "job": {"title": app.job.title, "organization": app.job.organization.name},
             "consent_interview": iv.consent_interview, "consent_training": iv.consent_training,
-            "questions": [{"id": str(q.id), "ordinal": q.ordinal, "text": q.text,
-                           "answer": q.answer.text if q.answer else ""} for q in iv.questions],
+            "question": cur, "index": iv.current_index, "ended_reason": iv.ended_reason,
+            "voice_available": speech.available(), "max_seconds": get_settings().stt_max_seconds,
             "answered": len(done), "total": len(iv.questions)}
 
 
@@ -191,24 +231,84 @@ def start(db: Session, app: Application, iv: Interview, consent_interview: bool,
     iv.consent_interview, iv.consent_training = True, bool(consent_training)
     if iv.status == "invited":
         iv.status, iv.started_at = "started", now()
+    iv.last_seen_at = now()
     for type_, granted in (("interview", True), ("interview_training", bool(consent_training))):
         db.add(ConsentRecord(applicant_id=app.applicant_id, type=type_, notice_version=get_settings().notice_version,
                              granted=granted))
 
 
-def save_answer(db: Session, iv: Interview, question_id: str, text: str) -> None:
+def ping(db: Session, iv: Interview) -> None:
+    """Heartbeat from the open interview page."""
     _sync_status(iv)
-    if iv.status != "started":
-        raise HTTPException(409, "The interview is not open for answers")
-    q = next((x for x in iv.questions if str(x.id) == question_id), None)
-    if q is None:
-        raise HTTPException(404, "Unknown question")
+    if iv.status == "started" and not left(iv):
+        iv.last_seen_at = now()
+        db.flush()
+
+
+def save_answer(db: Session, iv: Interview, question_id: str, text: str) -> None:
+    """Autosave of the current question's text (typed, or a transcript the candidate corrected)."""
+    q = _current(iv, question_id)
     text = (text or "").strip()[:MAX_ANSWER_CHARS]
     if q.answer:
         q.answer.text = text
     else:
         q.answer = InterviewAnswer(text=text)
+    iv.last_seen_at = now()
     db.flush()
+
+
+def save_voice_answer(db: Session, iv: Interview, question_id: str, data: bytes, mime: str, seconds: float | None) -> str:
+    """Store the recording privately, transcribe it, and make the transcript the answer. Returns the transcript."""
+    from . import storage
+    from .ai import speech
+    q = _current(iv, question_id)
+    if not data:
+        raise HTTPException(422, "The recording is empty")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(413, "The recording is too long")
+    text = speech.transcribe(data, mime, iv.language)[:MAX_ANSWER_CHARS]
+    ext = "ogg" if "ogg" in mime else "mp4" if "mp4" in mime else "webm"
+    key = f"interview-audio/{iv.id}/{q.id}.{ext}"
+    storage.put(key, data)
+    if not q.answer:
+        q.answer = InterviewAnswer(text="")
+    a = q.answer
+    if a.audio_key and a.audio_key != key:
+        try:
+            storage.delete(a.audio_key)
+        except Exception:  # noqa: BLE001
+            pass
+    a.text, a.input_mode, a.audio_key, a.audio_mime = text, "voice", key, mime.split(";")[0][:60]
+    a.audio_seconds = round(float(seconds), 1) if seconds else None
+    iv.last_seen_at = now()
+    db.flush()
+    return text
+
+
+def next_question(db: Session, iv: Interview, question_id: str, text: str) -> bool:
+    """Save the current answer (empty = skipped) and move on. Returns True when that was the last question
+    (the interview is then finished and must be evaluated)."""
+    save_answer(db, iv, question_id, text)
+    iv.current_index += 1
+    if iv.current_index >= len(iv.questions):
+        return finish(db, iv, "submitted")
+    db.flush()
+    return False
+
+
+def delete_audio(db: Session, app: Application) -> int:
+    """Remove the stored recordings of an application's interview (called before the application is erased)."""
+    from . import storage
+    iv = db.scalar(select(Interview).where(Interview.application_id == app.id))
+    n = 0
+    for q in (iv.questions if iv else []):
+        if q.answer and q.answer.audio_key:
+            try:
+                storage.delete(q.answer.audio_key)
+                n += 1
+            except Exception:  # noqa: BLE001
+                log.exception("could not delete %s", q.answer.audio_key)
+    return n
 
 
 def complete(db: Session, iv: Interview) -> None:

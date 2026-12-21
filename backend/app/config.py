@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     # Hybrid mode: comma-separated list of LLM call kinds allowed to use the model; empty = all kinds.
     # Used with a small local model (Ollama) so it only touches low-stakes wording, never scoring.
     llm_kinds: str = ""
+    # Speech-to-text for the voice interview (OpenAI-compatible /audio/transcriptions). Empty key = voice disabled.
+    stt_api_key: str = ""
+    stt_base_url: str = "https://api.openai.com/v1"
+    stt_model: str = "whisper-1"
+    stt_max_seconds: int = 240
     llm_timeout: int = 60
     mistral_base_url: str = "https://api.mistral.ai/v1"
     llm_model: str = "mistral-small-latest"

@@ -495,6 +495,8 @@ def erase_application(db: Session, app: Application) -> dict:
     db.execute(delete(Feedback).where(Feedback.application_id == app.id))
     from .models import AnswerFeedback
     db.execute(delete(AnswerFeedback).where(AnswerFeedback.application_id == app.id))
+    from .interview_service import delete_audio
+    delete_audio(db, app)  # recorded voice answers are files: delete them before the rows go
     db.delete(app)  # interview, questions, answers and evaluations go with it (ON DELETE CASCADE)
     db.flush()
     files = _delete_document(db, doc_id)

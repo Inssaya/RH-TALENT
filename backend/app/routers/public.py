@@ -10,6 +10,7 @@ from sqlalchemy import Text, func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import audit, emailer
+from . import interview_api
 from ..ai import parsing
 from ..ai.embeddings import embed
 from ..ai.extraction import extract_profile, profile_text
@@ -456,60 +457,12 @@ def track(token: str, db: Session = Depends(get_db)):
     return tracking_view(_by_token(db, token))
 
 
-class InterviewStartIn(BaseModel):
-    consent_interview: bool
-    consent_training: bool = False
+# AI interview from the private tracking link (same routes as the candidate space, see interview_api.py)
+def _app_by_token(token: str, db: Session = Depends(get_db)) -> Application:
+    return _by_token(db, token)
 
 
-class InterviewAnswerIn(BaseModel):
-    question_id: str
-    text: str = ""
-
-
-def _interview(db: Session, app: Application):
-    from .. import interview_service  # noqa: F401
-    from ..models import Interview
-    iv = db.scalar(select(Interview).where(Interview.application_id == app.id))
-    if iv is None:
-        raise HTTPException(404, "There is no interview for this application")
-    return iv
-
-
-@router.get("/track/{token}/interview")
-def interview_get(token: str, db: Session = Depends(get_db)):
-    from .. import interview_service as svc
-    app = _by_token(db, token)
-    return svc.candidate_view(app, _interview(db, app))
-
-
-@router.post("/track/{token}/interview/start")
-def interview_start(token: str, body: InterviewStartIn, db: Session = Depends(get_db)):
-    from .. import interview_service as svc
-    app = _by_token(db, token)
-    iv = _interview(db, app)
-    svc.start(db, app, iv, body.consent_interview, body.consent_training)
-    return svc.candidate_view(app, iv)
-
-
-@router.post("/track/{token}/interview/answer")
-def interview_answer(token: str, body: InterviewAnswerIn, db: Session = Depends(get_db)):
-    from .. import interview_service as svc
-    app = _by_token(db, token)
-    iv = _interview(db, app)
-    svc.save_answer(db, iv, body.question_id, body.text)
-    return {"ok": True}
-
-
-@router.post("/track/{token}/interview/complete")
-def interview_complete(token: str, db: Session = Depends(get_db)):
-    from .. import interview_service as svc
-    from ..tasks import evaluate_interview
-    app = _by_token(db, token)
-    iv = _interview(db, app)
-    svc.complete(db, iv)
-    db.commit()  # the worker must see the finished interview
-    enqueue(evaluate_interview, str(iv.id))
-    return svc.candidate_view(app, iv)
+interview_api.mount(router, "/track/{token}/interview", _app_by_token)
 
 
 @router.post("/track/{token}/withdraw")

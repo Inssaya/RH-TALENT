@@ -47,6 +47,7 @@ export default function InterviewPanel({ applicationId, canInvite, onChanged }: 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="interview-h" className="h2">{t("AI interview")}</h2>
         {iv && <span className="chip">{t(STATUS_LABEL[iv.status] || iv.status)}</span>}
+        {iv && iv.ended_reason === "left" && <span className="chip bg-amber-50 text-amber-800">{t("Ended: the candidate left the page")}</span>}
       </div>
       {error && <Alert>{error}</Alert>}
 
@@ -105,7 +106,18 @@ function Question({ q, busy, applicationId, run }: { q: any; busy: boolean; appl
       </div>
       {q.kind === "gap" && <p className="muted">{t("About")}: {q.target}{q.cv_state ? ` · ${t(CV_STATE[q.cv_state] || q.cv_state)}` : ""}</p>}
       {!q.answer || !q.answer.text ? <p className="muted">{t("No answer.")}</p> : (
-        <blockquote className="whitespace-pre-wrap border-s-2 border-slate-300 ps-3 text-slate-700">{q.answer.text}</blockquote>
+        <div className="space-y-2">
+          {q.answer.input_mode === "voice" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="chip bg-violet-50 text-violet-700">🎙️ {t("Spoken answer")}{q.answer.seconds ? ` · ${Math.round(q.answer.seconds)} s` : ""}</span>
+              {q.answer.audio
+                ? <audio controls preload="none" className="h-9 max-w-full" src={`/api/applications/${applicationId}/interview/answers/${q.answer.id}/audio`} />
+                : <span className="text-xs text-slate-500">{t("Recording hidden while anonymous screening is on.")}</span>}
+            </div>
+          )}
+          <blockquote className="whitespace-pre-wrap border-s-2 border-slate-300 ps-3 text-slate-700">{q.answer.text}</blockquote>
+          {q.answer.input_mode === "voice" && <p className="text-xs text-slate-400">{t("Transcript (the candidate could correct transcription mistakes).")}</p>}
+        </div>
       )}
       {e && (
         <div className="space-y-2 rounded-lg bg-slate-50 p-3">

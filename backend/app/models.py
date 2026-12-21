@@ -413,6 +413,10 @@ class Interview(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # one question at a time: index of the question being answered; leaving the page ends the interview
+    current_index: Mapped[int] = mapped_column(Integer, default=0)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_reason: Mapped[str] = mapped_column(String(20), default="")  # submitted | left
     questions: Mapped[list["InterviewQuestion"]] = relationship(
         cascade="all, delete-orphan", order_by="InterviewQuestion.ordinal")
 
@@ -436,6 +440,11 @@ class InterviewAnswer(Base):
     id: Mapped[uuid.UUID] = pk()
     question_id: Mapped[uuid.UUID] = fk("interview_questions.id", unique=True)
     text: Mapped[str] = mapped_column(Text, default="")
+    input_mode: Mapped[str] = mapped_column(String(10), default="text")  # text | voice
+    # voice answers: the recording is kept (private storage) so the recruiter can listen; deleted with the application
+    audio_key: Mapped[str] = mapped_column(String(300), default="")
+    audio_mime: Mapped[str] = mapped_column(String(60), default="")
+    audio_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     evaluation: Mapped["AnswerEvaluation | None"] = relationship(cascade="all, delete-orphan", uselist=False)
 
