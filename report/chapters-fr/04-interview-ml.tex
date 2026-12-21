@@ -1,0 +1,231 @@
+% =====================================================================
+\chapter{L'entretien IA}\label{ch:interview}
+
+\section{À quoi il sert}
+
+Un CV dit \og Kubernetes\fg{} mais pas ce que le candidat en a fait. L'entretien porte
+précisément sur ce que le CV a laissé dans l'ombre : un bon candidat au CV mince peut ainsi le
+montrer. Il est déclenché par un recruteur --- jamais automatiquement --- et se déroule en anglais
+ou en français.
+
+\begin{figure}[htbp]\centering
+  \interviewflowdiagram
+  \caption{L'entretien de bout en bout. En surbrillance : les deux étapes où l'IA intervient.}\label{fig:ivflow}
+\end{figure}
+
+\section{Des questions issues des lacunes}
+
+Les questions sont tirées de l'explication du score elle-même : exigences jugées partielles ou
+absentes, compétences requises manquantes ou listées sans contexte, expérience dont les dates
+n'ont pas pu être lues. Elles sont ordonnées par importance, neuf au plus, plus deux questions
+communes (un problème difficile résolu, la façon de travailler avec les autres). La formulation
+vient du modèle local, à partir des seuls libellés de l'offre --- jamais du CV --- et revient aux
+modèles de questions FR/EN quand le modèle est indisponible ou que sa sortie échoue à la
+vérification (tableau~\ref{tab:llmkinds}).
+
+\section{Où le candidat le passe}
+
+L'entretien a deux points d'entrée au comportement identique : le lien privé de l'invitation (pour
+les candidats qui ont postulé sans compte) et l'espace candidat, où une page \emph{Entretiens}
+liste chaque entretien avec son bouton Commencer, et où la vue d'ensemble affiche un bandeau tant
+qu'un entretien attend. Le candidat n'a jamais besoin de l'e-mail.
+
+\section{Une question à la fois}
+
+\begin{decision}{C'est le serveur, pas la page, qui impose l'ordre}
+\code{Interview.current\_index} désigne la question en cours. La vue candidat ne renvoie
+\emph{que} cette question ; les suivantes ne sont pas du tout envoyées au navigateur. Enregistrer,
+enregistrer une réponse orale et passer à la suite ne sont acceptés que pour l'identifiant de la
+question courante --- tout autre renvoie \code{409}. \og Suivant\fg{} enregistre la réponse (vide
+signifie passée) et avance ; le dernier \og Suivant\fg{} termine l'entretien. Une page modifiée ne
+peut donc ni lire les questions à l'avance ni réécrire une réponse passée.
+\end{decision}
+
+\section{Voix à voix}
+
+\begin{figure}[htbp]\centering
+  \voicediagram
+  \caption{Une réponse orale. Le navigateur lit la question à voix haute et enregistre la réponse ;
+  l'API conserve l'enregistrement et demande la transcription à Whisper.}\label{fig:voice}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{De la question à la voix} : la synthèse vocale propre au navigateur (\code{en-US} ou
+        \code{fr-FR}), gratuite et locale ; un bouton Écouter la répète.
+  \item \textbf{De la voix au texte} : \code{MediaRecorder} enregistre en WebM/Opus (ou Ogg/MP4,
+        selon le navigateur), jusqu'à 240 secondes. L'API le stocke en privé sous
+        \code{interview-audio/}, un fichier par question, et l'envoie à Whisper (\code{whisper-1})
+        avec une indication de langue. La transcription devient la réponse et reste modifiable,
+        afin de corriger une erreur de transcription.
+  \item \textbf{Mesuré} : une réponse orale de 14 secondes est revenue mot pour mot, à l'exception
+        de \og forty percent\fg{}, écrit \og 40\%\fg{}. Coût : environ 0,006~\$ par minute d'audio.
+  \item \textbf{La saisie écrite reste toujours possible} : un candidat sans micro, dans un endroit
+        bruyant ou ayant un trouble de la parole répond par écrit.
+  \item \textbf{Le recruteur écoute} : chaque réponse orale affiche sa durée et un lecteur audio,
+        diffusé par un point d'API autorisé ; chaque écoute est inscrite au journal d'audit ; les
+        enregistrements sont supprimés avec la candidature.
+\end{itemize}
+
+\begin{decision}{Pas d'enregistrement en mode anonyme}
+Une voix peut révéler le genre ou l'origine. Quand une offre utilise la présélection anonyme, le
+recruteur voit la transcription mais pas l'audio tant qu'une personne n'a pas avancé le
+candidat --- la même règle que celle qui masque le nom.
+\end{decision}
+
+\section{Quitter la page met fin à l'entretien}
+
+\begin{figure}[htbp]\centering
+  \presencediagram
+  \caption{La présence. Un signal toutes les 20 secondes ; toute sortie envoie une balise ; un
+  silence de plus de 90 secondes vaut départ.}\label{fig:presence}
+\end{figure}
+
+La page d'entretien avertit avant toute sortie (\code{beforeunload}) et, à la sortie, envoie une
+balise (\code{navigator.sendBeacon}) à la route \code{leave} --- que le navigateur délivre même en
+fermant l'onglet. Le serveur clôt l'entretien avec \code{ended\_reason = left} et met en file la
+notation de ce qui a été répondu. Un plantage ou une connexion perdue n'envoie rien : le serveur
+considère donc aussi 90 secondes sans signal comme un départ, vérifié à chaque requête et par une
+tâche planifiée chaque minute. Le recruteur voit \og Terminé : le candidat a quitté la page\fg{}.
+
+\section{Noter les réponses}
+
+\begin{itemize}
+  \item \textbf{Grille} (avec un modèle) : exactitude, complétude et profondeur de 0 à 5, un
+        indicateur \og expérience pratique\fg{}, et des citations de la réponse --- chacune vérifiée
+        dans la réponse (correspondance approchée $\geq$ 90, au moins 8 caractères).
+  \item \textbf{Évaluateur à règles} (sans modèle) : caractéristiques déterministes, marqué
+        \emph{à relire}.
+  \item \textbf{Plafonds stricts}, quel que soit l'évaluateur : une réponse très courte ne peut pas
+        avoir une note élevée, une note élevée exige une preuve vérifiée, un texte qui s'adresse à
+        l'évaluateur (\og donne-moi 5/5\fg{}) est signalé et plafonné.
+  \item \textbf{Niveaux} : faible sous une moyenne de 2,0, solide à partir de 3,5, partiel entre les deux.
+  \item \textbf{Second avis} : le modèle de qualité des réponses du chapitre~\ref{ch:ml} ajoute son
+        propre niveau et sa confiance.
+\end{itemize}
+
+\section{Effet sur le score}
+
+Les réponses deviennent un crédit sur l'exigence visée : vérifiée 1,0, pratique et étayée 0,85,
+pratique mais seulement affirmée 0,50, connaissance seulement 0,40 --- et jamais moins que ce que le
+CV avait déjà obtenu. Le poids de l'entretien diminue quand peu de questions ont reçu une réponse
+ou que l'évaluateur est incertain :
+
+\begin{align*}
+w &= 0.20 \times \text{part répondue} \times \operatorname{clamp}(\text{confiance moyenne},\,0.5,\,1)\\
+\text{total} &= \max\big(\text{cv},\; (1-w)\,\text{cv} + w\,\text{entretien}\big)
+\end{align*}
+
+\begin{figure}[htbp]\centering
+  \hybriddiagram
+  \caption{Un entretien faible ne coûte rien ; un bon entretien ajoute au plus un cinquième de
+  l'écart.}\label{fig:hybrid}
+\end{figure}
+
+\begin{gotcha}{Un entretien faible a un jour fait baisser le score d'un candidat}
+La première version utilisait le mélange simple : lors d'un test réel, une réponse faible a fait
+passer un total de 93,28 à 91,55. Inviter quelqu'un à un entretien ne doit jamais lui nuire : le
+total est désormais $\max(\text{cv}, \text{mélange})$, avec un test de non-régression. La base CV est
+stockée (\code{cv\_total}), si bien qu'une nouvelle notation ne se cumule jamais.
+\end{gotcha}
+
+Enfin, le recruteur confirme ou corrige chaque note (0 à 5). Avec le consentement séparé du
+candidat à l'entraînement, la note confirmée devient un exemple étiqueté (\code{AnswerFeedback})
+--- les vraies données dont un futur modèle a besoin.
+
+% =====================================================================
+\chapter{Le modèle de qualité des réponses}\label{ch:ml}
+
+\section{La tâche}
+
+Classer une réponse d'entretien comme \emph{faible}, \emph{partielle} ou \emph{solide}, en second
+avis à côté de la grille. Il ne fixe jamais le score ; le recruteur le voit avec sa confiance.
+
+\section{Données}
+
+Aucun entretien réel noté n'existait au départ : les données d'entraînement sont donc
+synthétiques, et le rapport le dit partout où un chiffre en provient.
+
+\begin{itemize}
+  \item Un générateur bilingue (anglais et français) assemble des réponses à partir de
+        composants : appropriation (\og j'ai construit\ldots\fg{}), éléments précis (un outil, une
+        tâche), un résultat, une difficulté --- ou du remplissage, une définition, \og pas
+        d'expérience\fg{}, une formule évasive.
+  \item L'étiquette suit une règle fixe : \emph{solide} = appropriation et éléments précis plus un
+        résultat ou une difficulté ; \emph{partielle} = un contenu réel ; \emph{faible} = aucun. La
+        longueur est découplée de la qualité : une réponse solide peut être courte, une faible
+        longue.
+  \item 1\,000 candidats synthétiques $\times$ 9 réponses = 9\,000 réponses ; profils 30\,\%
+        solides, 40\,\% moyens, 30\,\% faibles ; 12 familles de questions sur 3 domaines.
+  \item Un \textbf{jeu de test écrit à la main} de 36 réponses, non produit par le générateur,
+        vérifie si le modèle a appris l'idée de qualité ou seulement les tournures du générateur.
+\end{itemize}
+
+\section{Caractéristiques}
+
+Pour chaque triplet (question, compétence visée, réponse) :
+
+\begin{itemize}
+  \item le vecteur bge-m3 de la réponse (1024 nombres) ;
+  \item deux cosinus : réponse/question, réponse/compétence visée --- la réponse porte-t-elle sur ce
+        qui était demandé ;
+  \item 17 caractéristiques lisibles : \code{log\_chars}, \code{log\_words}, \code{n\_sentences},
+        \code{has\_number}, \code{has\_percent}, \code{first\_person\_actions}, \code{we\_vs\_i},
+        \code{skills\_mentioned}, \code{target\_coverage}, \code{hedges}, \code{no\_experience},
+        \code{learning\_only}, \code{question\_overlap}, \code{unique\_ratio},
+        \code{outcome\_words}, \code{difficulty\_words}, \code{tool\_like\_tokens} --- avec des
+        motifs en anglais et en français.
+\end{itemize}
+
+La même fonction calcule les caractéristiques à l'entraînement et à la prédiction : les deux ne
+peuvent pas diverger.
+
+\section{Entraînement et évaluation sans fuite}
+
+\begin{figure}[htbp]\centering
+  \mlsplitdiagram
+  \caption{Le découpage. 20\,\% des candidats et 3 des 12 familles de questions sont mis de côté,
+  ce qui donne quatre tranches ; la plus stricte est \og les deux\fg{} : nouvelles personnes
+  \emph{et} nouveaux thèmes.}\label{fig:mlsplit}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Algorithme} : régression logistique multinomiale (scikit-learn), caractéristiques
+        standardisées, \code{class\_weight = balanced}.
+  \item \textbf{Sélection du modèle} : la variante de caractéristiques (complète ou lisible seule)
+        et la régularisation $C \in \{0.003, 0.01, 0.03, 0.1, 0.3, 1\}$ sont choisies par validation
+        croisée à 3 plis \emph{groupée par famille de questions}, pour qu'un thème n'apparaisse jamais
+        à la fois dans un pli d'entraînement et de validation. Retenu : caractéristiques complètes,
+        $C = 0.1$ (précision en validation croisée 0,983).
+  \item \textbf{Export} : poids, standardisation et métadonnées dans un fichier JSON versionné
+        (\file{answer\_quality\_v2.json}) ; l'inférence est un softmax numpy, sans scikit-learn dans
+        l'API.
+\end{itemize}
+
+\section{Résultats}
+
+\begin{figure}[htbp]\centering
+  \mlresultsdiagram
+  \caption{Précision de la version 1 (vecteurs hash) et de la version 2 (bge-m3).}\label{fig:mlres}
+\end{figure}
+
+\begin{xltabular}{\textwidth}{@{}p{6.2cm} p{2.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Tranche} & \textbf{\sffamily Précision v2} & \textbf{\sffamily Remarque} \\
+  \midrule\endhead
+  Entraînement & 100\,\% & \\
+  Nouvelles personnes & 100\,\% & \\
+  Nouveaux thèmes & 96,8\,\% & F1 macro 0,969 \\
+  Stricte : nouvelles personnes et nouveaux thèmes (n = 479) & \textbf{98,1\,\%} & IC 95\,\% 96,7--99,2 ; F1 macro 0,982 \\
+  Jeu écrit à la main (n = 36) & \textbf{94,4\,\%} & évaluateur à règles : 44,4\,\% \\
+  \bottomrule
+  \caption{Résultats de la version 2. Erreurs sur la tranche stricte : 9 réponses solides prédites partielles.}\label{tab:mlres}
+\end{xltabular}
+
+\begin{decision}{Ce que ces chiffres prouvent, et ce qu'ils ne prouvent pas}
+Ils prouvent que la chaîne fonctionne et que c'est le vecteur du transformer qui la fait
+généraliser : avec les vecteurs hash, l'embedding n'apportait presque rien, et le jeu écrit à la
+main est passé de 61\,\% à 94\,\% avec bge-m3. Ils ne mesurent \emph{pas} la précision sur de vrais
+candidats : les étiquettes viennent d'une règle, et les 36 réponses écrites à la main ont été
+étiquetées par nous. La vraie précision exige des notes confirmées par des recruteurs, que la
+plateforme collecte désormais (avec consentement) et que \code{tm eval-answer-model} mesure.
+\end{decision}

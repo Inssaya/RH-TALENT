@@ -1,0 +1,137 @@
+% =====================================================================
+%  TalentMatch --- AI recruitment platform with explainable screening
+%  RAPPORT TECHNIQUE DÉTAILLÉ (PFA) --- Français
+%  Yassine Sinif & El Mehdi Benali --- EMSI
+%
+%  Build:  tectonic -X compile main-fr.tex
+%     or:  latexmk -pdf main-fr.tex        (TeX Live / MiKTeX)
+%     or:  upload the report/ folder to Overleaf, main file main-fr.tex
+%  Layout lives in preamble.tex, diagrams in diagrams.tex (TikZ),
+%  chapters in chapters/. Screenshots in ./figures/ --- a missing one
+%  degrades to a labelled frame, so the document always compiles.
+% =====================================================================
+\documentclass[11pt,a4paper,openany]{report}
+\usepackage[french]{babel}
+\input{preamble}
+\input{diagrams-fr}
+\usetikzlibrary{babel}
+
+\newcommand{\figmissing}{capture d'écran à ajouter}
+
+\begin{document}
+
+% ===================================================================== cover
+\thispagestyle{empty}
+\coverbackdrop
+
+\vspace*{1.0cm}
+\noindent\tmmark[22pt]
+
+\vspace{4.2cm}
+\noindent{\sffamily\bfseries\fontsize{30}{36}\selectfont\color{ink}
+Plateforme de recrutement IA\\[2pt] à présélection explicable\par}
+
+\vspace{0.8cm}
+\noindent\curverule[accent]{7.2}
+
+\vspace{0.75cm}
+\noindent{\sffamily\LARGE\color{ink2}Rapport technique détaillé\par}
+
+\vspace{0.4cm}
+\noindent{\sffamily\normalsize\color{ink3}
+Architecture, chaîne IA et ML, entretien vocal, scraping,\\[3pt]
+automatisation, tests, déploiement --- et le raisonnement derrière les choix\par}
+
+\vfill
+
+\noindent
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+  \inforow{Réalisé par}{\textbf{Yassine Sinif} \& \textbf{El Mehdi Benali}}
+  \inforow{Type de projet}{Projet de Fin d'Ann\'ee (PFA)}
+  \inforow{Encadré par}{[Nom et fonction de l'encadrant]}
+  \inforow{\'Etablissement}{EMSI --- \'Ecole Marocaine des Sciences de l'Ing\'enieur}
+  \inforow{Année universitaire}{2026 -- 2027}
+  \inforow{Période}{9 novembre --- 21 décembre 2026}
+\end{tabularx}
+
+\vspace{0.8cm}
+\noindent\textcolor{rule}{\rule{\textwidth}{0.5pt}}
+\vspace{0.3cm}
+
+\noindent{\footnotesize\sffamily\color{ink3}
+Chaque chiffre de ce rapport a été mesuré sur le système en fonctionnement ; lorsqu'un chiffre provient de données synthétiques, le texte le précise à côté.\par}
+
+\clearpage
+
+% ============================================================== front matter
+\pagenumbering{roman}
+\setcounter{page}{1}
+\pagestyle{frontmatter}
+
+\noindent{\sffamily\Large\bfseries\color{ink}Table des matières\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{4.5}\par
+\vspace{0.5cm}
+{\hypersetup{linkcolor=ink}\makeatletter\@starttoc{toc}\makeatother}
+
+\clearpage
+\thispagestyle{frontmatter}
+\noindent{\sffamily\Large\bfseries\color{ink}Figures\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{3.2}\par
+\vspace{0.5cm}
+{\hypersetup{linkcolor=ink}\makeatletter\@starttoc{lof}\makeatother}
+
+\clearpage
+\thispagestyle{frontmatter}
+\noindent{\sffamily\Large\bfseries\color{ink}Tableaux\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{3.2}\par
+\vspace{0.5cm}
+{\hypersetup{linkcolor=ink}\makeatletter\@starttoc{lot}\makeatother}
+
+\clearpage
+\thispagestyle{frontmatter}
+\noindent{\sffamily\Large\bfseries\color{ink}Abréviations\par}
+\vspace{0.2cm}
+\noindent\curverule[accent!60]{3.8}\par
+\vspace{0.6cm}
+
+\noindent
+\begin{tabularx}{\textwidth}{@{}p{2.6cm}X@{}}
+  \toprule
+  \textbf{\sffamily Terme} & \textbf{\sffamily Signification} \\
+  \midrule
+  API      & Interface de programmation --- les points d'entrée de la plateforme pour les machines. \\
+  ASR      & Reconnaissance automatique de la parole --- de la voix au texte (ici : Whisper). \\
+  CDC      & Cahier des charges --- la spécification sur laquelle le projet a été construit. \\
+  CEFR     & Cadre européen commun de référence pour les langues (A1 à C2). \\
+  CV       & Curriculum vitae. \\
+  GDPR     & Règlement général sur la protection des données (GDPR en anglais). \\
+  HNSW     & Hierarchical Navigable Small World --- l'index de plus proches voisins approché de pgvector. \\
+  JSON-LD  & JSON pour données liées --- la façon dont les sites d'emploi intègrent un \code{JobPosting} lisible par machine. \\
+  LLM      & Grand modèle de langage. \\
+  ML       & Apprentissage automatique. \\
+  nDCG     & Normalised Discounted Cumulative Gain --- la mesure de qualité de classement du banc d'évaluation. \\
+  OCR      & Reconnaissance optique de caractères. \\
+  ORM      & Mapping objet-relationnel --- ici SQLAlchemy 2. \\
+  PII      & Données à caractère personnel. \\
+  ROC-AUC  & Aire sous la courbe ROC --- capacité d'un score à séparer deux classes. \\
+  STT/TTS  & Voix vers texte / texte vers voix. \\
+  \bottomrule
+\end{tabularx}
+
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+\pagestyle{fancy}
+
+\input{chapters-fr/01-context}
+\input{chapters-fr/02-architecture}
+\input{chapters-fr/03-ai}
+\input{chapters-fr/04-interview-ml}
+\input{chapters-fr/05-data-automation}
+\input{chapters-fr/06-quality-ops}
+\input{chapters-fr/07-appendices}
+
+\end{document}

@@ -1,0 +1,177 @@
+% =====================================================================
+\chapter{Offres externes : scraping et données du web}\label{ch:scraping}
+
+\section{Pourquoi une section séparée}
+
+Les candidats veulent plus d'offres que celles publiées par les recruteurs de la plateforme. Les
+offres trouvées sur d'autres sites sont donc collectées chaque jour et présentées dans une section
+\emph{Offres externes} séparée : on peut y chercher par mots-clés, par description et par CV, et la
+carte ouvre l'annonce d'origine --- la candidature se fait sur le site source, jamais sur
+TalentMatch.
+
+\section{D'abord la faisabilité}
+
+Avant d'écrire un scraper, chaque site candidat a été vérifié sur deux points : si
+\file{robots.txt} l'autorise, et si les annonces existent dans le HTML brut (un site qui les affiche
+en JavaScript nécessiterait un navigateur sans interface).
+
+\begin{xltabular}{\textwidth}{@{}p{3.2cm} p{3.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily Site} & \textbf{\sffamily Résultat} & \textbf{\sffamily Raison} \\
+  \midrule\endhead
+  joblia.ma & \textcolor{good}{collecté chaque jour} & Autorisé ; chaque page d'offre contient un \code{JobPosting} schema.org. \\
+  stagiaires.ma & \textcolor{good}{collecté chaque jour} & Idem. Orienté stages et premier emploi. \\
+  ReKrute & \textcolor{warn}{non collecté} & Pare-feu applicatif et règles robots. \\
+  Emploi.ma & \textcolor{warn}{non collecté} & Défi Cloudflare. \\
+  MarocAnnonces & \textcolor{warn}{non collecté} & \code{Disallow} dans robots.txt. \\
+  Anapec, Mjobs & \textcolor{ink2}{à réessayer} & Injoignables depuis le réseau du serveur. \\
+  \bottomrule
+  \caption{Vérification de faisabilité des sites candidats (décembre 2026).}\label{tab:sites}
+\end{xltabular}
+
+\begin{decision}{Les données structurées d'abord, un modèle de langage en dernier}
+Les pages d'offres publient déjà leurs données pour les moteurs de recherche en JSON-LD. Les lire
+est gratuit, exact et stable ; un modèle de langage n'est utilisé que pour la source de recherche
+web, où les résultats sont du texte libre --- et sa sortie est vérifiée
+(tableau~\ref{tab:llmkinds}).
+\end{decision}
+
+\section{La collecte}
+
+\begin{figure}[htbp]\centering
+  \scrapediagram
+  \caption{Un site, une exécution. Les offres déjà connues sont seulement rafraîchies ; seules les
+  nouvelles sont téléchargées.}\label{fig:scrape}
+\end{figure}
+
+\begin{xltabular}{\textwidth}{@{}p{4.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily Règle} & \textbf{\sffamily Valeur et raison} \\
+  \midrule\endhead
+  robots.txt & Lu et respecté, en \emph{fermeture par défaut} : illisible signifie interdit (absent signifie autorisé, RFC 9309). \\
+  Identité & User-Agent honnête \code{TalentMatchBot/1.0 (student PFA project)}. \\
+  Politesse & Au moins 3 secondes entre deux requêtes vers le même hôte ; délai d'expiration de 20 secondes. \\
+  Blocage & Abandon sur 401, 403, 429 et sur les pages de défi, plutôt que d'insister. \\
+  Volume & Au plus 150 nouvelles offres par site et par exécution (un réglage, pas un objectif). \\
+  Durée & Budget de 1\,800 s par exécution ; limites Celery souple/stricte de 2\,400 / 2\,700 s, bien en dessous du délai de relivraison du broker. \\
+  Offres expirées & Ignorées quand \code{validThrough} est dépassé. \\
+  \bottomrule
+  \caption{Règles de collecte (\file{ai/scraping.py}, \file{ai/scrape\_runner.py}).}\label{tab:crawl}
+\end{xltabular}
+
+\section{Normalisation et dédoublonnage}
+
+Les types de contrat sont ramenés à un vocabulaire unique (\emph{CDI} $\rightarrow$ permanent,
+\emph{Stage}, \emph{PFE} $\rightarrow$ stage, \ldots) ; les URL sont nettoyées des paramètres de
+suivi ; les descriptions sont purgées des coordonnées. Deux clés empêchent les doublons :
+
+\begin{enumerate}
+  \item le SHA-256 de l'URL nettoyée --- la même page revue ;
+  \item une \emph{clé de contenu}, le hachage de \emph{titre $|$ entreprise $|$ ville} normalisés,
+        sur 14 jours --- la même offre publiée sur deux sites n'apparaît qu'une fois.
+\end{enumerate}
+
+Une offre non revue depuis 30 jours devient \emph{expirée} ; la liste publique montre les 60
+derniers jours, stages et offres IA/data en premier. Chaque offre enregistrée est vectorisée, si
+bien que la même recherche IA et la recherche par CV fonctionnent sur les offres externes.
+
+\section{Santé et recherche web}
+
+Chaque exécution écrit une ligne \code{ScrapeRun} (URL trouvées, déjà connues, nouvelles, lues,
+enregistrées, doublons fusionnés, fermées, pages sans JSON-LD, bloquées, expirées). Une exécution
+est marquée \code{warn} quand plus de 20\,\% des pages récupérées n'avaient pas de
+\code{JobPosting} ou étaient bloquées --- la signature d'un changement de structure du site --- et
+l'administrateur le voit. Une troisième source, une API de recherche web (Tavily, 13 requêtes fixes
+sur des métiers et des villes du Maroc), tourne aussi chaque jour en excluant les deux domaines
+collectés. Au moment de la rédaction, la plateforme contient 921 offres externes issues de 11
+exécutions enregistrées.
+
+% =====================================================================
+\chapter{Données}\label{ch:datasets}
+
+\section{Où vivent les données}
+
+\begin{xltabular}{\textwidth}{@{}p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Stockage} & \textbf{\sffamily Contenu} \\
+  \midrule\endhead
+  PostgreSQL + pgvector & 27 tables ; JSONB pour les brouillons, profils et détails de score ; colonnes \code{vector(1024)} avec index HNSW. \\
+  Stockage privé de fichiers & Fichiers CV et enregistrements vocaux (volume local ou bucket compatible S3), servis uniquement par des routes autorisées. \\
+  Redis & File de tâches, cache des réponses des modèles, compteurs de limitation de débit. \\
+  Artefacts de modèles & Poids de bge-m3 dans un volume (environ 2,2 Go) ; le modèle de qualité des réponses en JSON versionné dans le dépôt. \\
+  \bottomrule
+  \caption{Les lieux de stockage.}\label{tab:stores}
+\end{xltabular}
+
+\section{Jeux de données utilisés}
+
+\begin{itemize}
+  \item \textbf{Données de démonstration} (\code{tm seed-demo}) : dix organisations avec trois
+        offres chacune et des candidats générés. Leurs CV de candidature sont en texte brut ; pour
+        des tests réalistes, la plateforme contient aussi 115 CV au format PDF.
+  \item \textbf{Banc d'évaluation} (\code{tm synth}, \code{tm eval}) : candidats synthétiques dont
+        le niveau de pertinence (0 à 3) découle de leur profil latent, pas du scoreur : l'évaluation
+        n'est pas circulaire.
+  \item \textbf{Données ML} : 9\,000 réponses générées (en mémoire, non stockées) et 36 écrites à
+        la main.
+  \item \textbf{Données du web} : offres externes des deux sites collectés et de la recherche web.
+\end{itemize}
+
+\section{Cycle de vie}
+
+Les candidatures aux offres clôturées sont purgées après 24 mois ; une demande d'effacement est
+traitée sous 30 jours ; effacer une candidature supprime son fichier CV et ses enregistrements
+vocaux ; un candidat peut exporter en JSON tout ce qui est conservé à son sujet ; la liste
+d'exclusion des e-mails survit à l'effacement, si bien qu'une adresse désinscrite n'est plus jamais
+sollicitée.
+
+% =====================================================================
+\chapter{Automatisation et e-mails}\label{ch:automation}
+
+\section{Le planning}
+
+\begin{figure}[htbp]\centering
+  \schedulediagram
+  \caption{Une journée du planificateur \texttt{beat} (heure du serveur).}\label{fig:schedule}
+\end{figure}
+
+\begin{xltabular}{\textwidth}{@{}p{2.6cm} p{4.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily Quand} & \textbf{\sffamily Tâche} & \textbf{\sffamily Effet} \\
+  \midrule\endhead
+  toutes les 60 s & \code{pending\_rejections} & Envoie les refus dont le délai d'annulation est passé. \\
+  toutes les 60 s & \code{abandoned\_interviews} & Clôt les entretiens dont la page est devenue silencieuse et met leur notation en file. \\
+  3 h 17 & \code{retention} & Purge les données expirées. \\
+  4 h 00 & \code{pull\_external\_jobs} & Recherche web et extraction vérifiée. \\
+  4 h 30, 5 h 15 & \code{scrape\_site} & joblia.ma, puis stagiaires.ma. \\
+  7 h 00 & \code{recruiter\_digest} & E-mail quotidien aux recruteurs : nouvelles candidatures, points d'attention. \\
+  lundi 7 h 40 & \code{alerts} & Offres correspondantes hebdomadaires pour les candidats qui l'ont demandé. \\
+  8 h 00 & \code{stale\_application\_nudges} & Relances pour les candidatures qui attendent trop. \\
+  9 h 00 & \code{interview\_reminders} & Rappel quand un entretien expire dans les 48 heures. \\
+  sur événement & \code{process}, \code{rescore}, \code{evaluate\_interview}, \code{instant\_alerts} & Candidature, changement de pondérations, fin d'entretien, publication d'une offre. \\
+  \bottomrule
+  \caption{Tâches planifiées et déclenchées par événement (\file{tasks.py}).}\label{tab:tasks}
+\end{xltabular}
+
+Les tâches qu'on peut répéter sans risque sont relancées avec une temporisation exponentielle
+(\code{process} trois fois, \code{evaluate\_interview} et \code{instant\_alerts} deux fois) ; le
+scraper utilise des limites de temps strictes pour qu'une exécution bloquée ne soit pas livrée deux
+fois.
+
+\section{Règles des e-mails}
+
+\begin{decision}{Un point d'entrée unique pour chaque e-mail facultatif}
+\code{notifications.send\_optional(kind, key)} est le seul moyen d'envoyer un e-mail non
+essentiel. Il vérifie la liste d'exclusion, écrit d'abord une ligne \code{(kind, key)} unique (une
+tâche relancée n'envoie donc jamais deux fois), et ajoute un lien de désinscription signé et sans
+expiration ainsi qu'un en-tête \code{List-Unsubscribe}. Les e-mails transactionnels (vérification,
+réinitialisation du mot de passe, lien de suivi) sont séparés et toujours envoyés. Les alertes
+immédiates ne vont qu'aux candidats dont le score pour la nouvelle offre est d'au moins 60, 100 au
+plus par offre.
+\end{decision}
+
+\begin{gotcha}{Sans serveur de messagerie, rien n'est délivré --- volontairement}
+En développement, \code{SMTP\_HOST} est vide : les e-mails vont dans une boîte d'envoi en mémoire
+et sont journalisés. C'est pourquoi l'espace candidat affiche lui-même chaque entretien et chaque
+statut : la plateforme doit fonctionner même quand aucun e-mail n'arrive.
+\end{gotcha}

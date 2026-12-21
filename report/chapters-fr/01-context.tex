@@ -1,0 +1,200 @@
+% =====================================================================
+\chapter{À propos de ce document}
+
+\section{Objet}
+
+Ce document est la référence d'ingénierie de TalentMatch, une plateforme de recrutement
+assistée par l'IA réalisée dans le cadre de notre \emph{Projet de Fin d'Année}. Il décrit
+ce que fait le système, comment il est construit et --- c'est la partie qui compte le
+plus pour quiconque en hérite --- \emph{pourquoi} chaque choix important a été fait. Une
+conception dont on a perdu le raisonnement finit défaite par la première personne qui la
+trouve gênante.
+
+La plateforme couvre toute la boucle de recrutement : un recruteur rédige une offre, les
+candidats la trouvent (par mots-clés, en décrivant ce qu'ils cherchent ou en déposant un
+CV), postulent, sont notés par une formule transparente, peuvent être invités à un
+entretien IA en voix à voix, et suivent chaque étape depuis leur propre espace. Les offres
+trouvées sur d'autres sites sont collectées par des scrapers et présentées dans une
+section séparée. Une règle guide tout, énoncée une fois ici et appliquée partout :
+\textbf{l'IA trie, rapproche et explique ; une personne décide.}
+
+\section{À qui il s'adresse}
+
+\textbf{Un membre du jury ou un enseignant.} Le chapitre~\ref{ch:context} présente le
+problème et les exigences, le chapitre~\ref{ch:arch} l'architecture en une figure, et les
+chapitres~\ref{ch:ai} à~\ref{ch:ml} le travail d'IA et d'apprentissage automatique, avec
+les résultats mesurés et leurs limites.
+
+\textbf{Un développeur qui reprend le code.} Lire les chapitres~\ref{ch:arch}
+à~\ref{ch:frontend} dans l'ordre, puis utiliser le reste comme référence. L'annexe~\ref{app:api}
+liste chaque point d'API et l'annexe~\ref{app:env} chaque paramètre.
+
+\textbf{Un ingénieur qui exploite le déploiement.} Le chapitre~\ref{ch:deploy} se suffit à
+lui-même : démarrer, configurer, reconstruire, sauvegarder, et ce qui s'est mal passé sur
+une petite machine.
+
+\section{Conventions de lecture}
+
+Deux types d'encadrés apparaissent tout au long du document. Ce sont ses parties
+porteuses : si vous ne lisez rien d'autre, lisez-les.
+
+\begin{decision}{Décision de conception}
+Signale un choix fait délibérément, avec l'alternative écartée et la raison. Modifier ce
+qui est décrit dans l'un de ces encadrés a des conséquences ailleurs ; l'encadré indique où
+regarder.
+\end{decision}
+
+\begin{gotcha}{Piège}
+Signale ce qui a déjà provoqué un défaut, ou le provoquera si on le traite naïvement. Ces
+encadrés sont tirés d'incidents réellement survenus pendant le projet, pas de l'imagination.
+\end{gotcha}
+
+Les chemins de fichiers apparaissent ainsi : \file{backend/app/ai/scoring.py} ; les
+identifiants et paramètres ainsi : \code{LLM\_KINDS}.
+
+\section{État du document et honnêteté sur les chiffres}
+
+Le système fonctionne de bout en bout sur une seule machine avec Docker Compose. Chaque
+chiffre de ce rapport a été mesuré sur ce système entre novembre et décembre 2026. Deux
+familles de chiffres ne doivent pas être confondues :
+
+\begin{itemize}
+  \item \textbf{Mesurés sur un comportement réel} : résultats de tests, durées, transcription
+        d'une réponse orale, volumes collectés par les scrapers, extraction d'un vrai CV.
+  \item \textbf{Mesurés sur des données synthétiques} : la précision du modèle de qualité des
+        réponses et le banc de classement. Ils valident que la méthode et l'appareil de mesure
+        fonctionnent ; ce \emph{n'est pas} une prédiction de la précision sur de vrais
+        candidats. Le texte le précise à côté de chacun.
+\end{itemize}
+
+% =====================================================================
+\chapter{Contexte et exigences}\label{ch:context}
+
+\section{Le recrutement avant la plateforme}
+
+Une petite ou moyenne entreprise qui recrute au Maroc publie généralement la même offre sur
+plusieurs sites d'emploi et reçoit les CV par e-mail. Quelqu'un les lit un par un, dans
+l'ordre d'arrivée, et constitue une présélection de mémoire. Trois conséquences en découlent,
+et elles s'additionnent.
+
+\textbf{L'ordre décide plus que le mérite.} Quand un recruteur a deux cents CV et un
+après-midi, le bon CV arrivé le cinquième jour risque de ne jamais être lu attentivement. Rien
+dans le processus ne classe la pile.
+
+\textbf{Les décisions ne sont pas expliquées.} Une présélection faite au ressenti ne laisse
+aucune trace de \emph{pourquoi} un candidat a été retenu et un autre écarté. Personne ne peut la
+vérifier, pas même son auteur, et le candidat qui demande ne reçoit rien.
+
+\textbf{Les candidats restent sans réponse.} La plupart ne reçoivent jamais de retour. Ils ne
+savent pas si leur CV a été lu, ce qui manquait, ni s'il faut continuer d'attendre.
+
+\begin{figure}[htbp]\centering
+  \asisdiagram
+  \caption{Le recrutement avant la plateforme. Chaque faiblesse est une propriété de la
+  chaîne, pas des personnes qui la suivent.}\label{fig:asis}
+\end{figure}
+
+\begin{decision}{Pourquoi ne pas simplement \og ajouter de l'IA\fg{} à la boîte mail}
+Un modèle qui lit les CV et produit un classement règle le premier problème et aggrave le
+deuxième : la décision devient plus rapide \emph{et} moins explicable, et une consigne cachée
+dans un CV peut faire monter un candidat. La plateforme tient donc le modèle à l'écart du
+chiffre. Les modèles extraient des faits et proposent des formulations ; une formule
+déterministe calcule le score ; chaque fait utilisé est vérifié dans le document ; une
+personne prend chaque décision.
+\end{decision}
+
+\section{Objectifs}
+
+\begin{enumerate}
+  \item \textbf{Classer chaque candidature, de la même façon, immédiatement.} Chaque CV est
+        noté au regard des exigences de l'offre quelques secondes après son arrivée.
+  \item \textbf{Expliquer chaque score.} Exigence par exigence, avec la phrase du CV qui
+        l'appuie, et ce qui ferait monter le score.
+  \item \textbf{Ne jamais refuser automatiquement.} L'IA ne déplace les candidatures qu'entre
+        \og nouvelle\fg{} et \og présélection IA\fg{} ; tout le reste est un clic du recruteur.
+  \item \textbf{Combler les zones d'ombre d'un CV.} Un recruteur peut inviter un candidat à un
+        court entretien vocal dont les questions portent sur ce que le CV n'a pas clarifié.
+  \item \textbf{Tenir les candidats informés.} Chaque candidat voit où en est chaque
+        candidature, ses entretiens et toute offre reçue --- depuis son espace, sans dépendre
+        de l'e-mail.
+  \item \textbf{Apporter plus d'offres aux candidats.} Les offres d'autres sites marocains sont
+        collectées chaque jour, gardées à part, et cherchables de la même façon.
+  \item \textbf{Respecter les données personnelles.} Consentement, export, effacement, durée de
+        conservation et un journal d'audit qui ne peut pas être modifié en silence.
+\end{enumerate}
+
+\section{Acteurs et droits}
+
+\begin{table}[htbp]\centering\small
+\begin{tabularx}{\textwidth}{@{}l X X X X@{}}
+  \toprule
+  \textbf{\sffamily Capacité} & \textbf{\sffamily Visiteur} & \textbf{\sffamily Candidat} & \textbf{\sffamily Recruteur} & \textbf{\sffamily Admin} \\
+  \midrule
+  Chercher des offres (mots-clés, IA, par CV) & Oui & Oui & Oui & Oui \\
+  Parcourir offres externes, entreprises & Oui & Oui & Oui & Oui \\
+  Postuler & Sans compte & En un clic & Non & Non \\
+  Suivre une candidature & Lien privé & Son espace & --- & --- \\
+  Passer un entretien IA & Lien privé & Son espace & --- & --- \\
+  Profil depuis le CV, alertes, recommandations & Non & Oui & Non & Non \\
+  Exporter / effacer ses données & Via le lien & Oui & --- & --- \\
+  Rédiger et publier des offres & Non & Non & Son organisation & Modérer \\
+  Voir candidatures, scores, preuves & Non & Non & Son organisation & Non \\
+  Décider (contacter, entretien, offre, refus) & Non & Non & Oui (audité) & Non \\
+  Inviter à un entretien IA, noter les réponses & Non & Non & Oui & Non \\
+  Organisations, demandes RGPD, audit & Non & Non & Non & Oui \\
+  \bottomrule
+\end{tabularx}
+\caption{Droits par rôle. Appliqués côté serveur par une dépendance sur chaque point d'API
+(section~\ref{sec:auth}) ; l'interface ne décide que de ce qu'elle affiche.}\label{tab:rights}
+\end{table}
+
+\begin{decision}{Un recruteur ne voit jamais que sa propre organisation}
+Chaque requête recruteur part d'un \code{OrgContext} résolu depuis la session. Une
+candidature, une offre ou un entretien appartenant à une autre organisation renvoie
+\code{404}, pas \code{403} : le point d'API ne confirme même pas que l'identifiant existe.
+\end{decision}
+
+\section{Exigences fonctionnelles}
+
+\begin{xltabular}{\textwidth}{@{}l p{4.2cm} X@{}}
+  \toprule
+  \textbf{\sffamily Réf.} & \textbf{\sffamily Exigence} & \textbf{\sffamily Remarques} \\
+  \midrule\endhead
+  EF-01 & Création d'offre par cinq canaux & Chat, dictée vocale, texte collé, fichier, formulaire --- tous aboutissent à un brouillon validé unique. \\
+  EF-02 & Lecture du CV et extraction du profil & PDF, DOCX, ODT, RTF, TXT, images ; règles ou modèle, chaque fait ancré dans le texte. \\
+  EF-03 & Score transparent & Sept sous-scores pondérés, réglables par offre, avec critères éliminatoires. \\
+  EF-04 & Présélection expliquée & Politique par offre (top N, seuil, les deux) ; file de relecture ; instantanés avec différences. \\
+  EF-05 & Décisions humaines uniquement & Machine à états, motifs de refus, délai d'annulation, mode anonyme. \\
+  EF-06 & Recherche sémantique & Décrire ce qu'on cherche ; chercher par CV ; multilingue. \\
+  EF-07 & Recommandations et alertes & Liste \og Pour vous\fg{}, alertes hebdomadaires et immédiates, sur consentement. \\
+  EF-08 & Entretien IA & Déclenché par le recruteur, questions issues des lacunes du CV, anglais ou français. \\
+  EF-09 & Voix à voix & Questions lues à voix haute ; réponses orales transcrites et conservées ; saisie écrite possible. \\
+  EF-10 & Une question à la fois & Pas de retour en arrière ; quitter la page met fin à l'entretien. \\
+  EF-11 & Effet de l'entretien sur le score & Poids plafonné (0,20), ne baisse jamais le score du CV, le recruteur confirme. \\
+  EF-12 & Modèle de qualité des réponses & Un classifieur entraîné comme second avis, mesuré et visible. \\
+  EF-13 & Espace candidat & Compteurs, candidatures filtrables, chronologie, page des entretiens. \\
+  EF-14 & Offres externes & Scraping et recherche web quotidiens, table et section séparées, lien vers la source. \\
+  EF-15 & Automatisation des e-mails & Résumé, rappels, alertes ; désinscription et liste d'exclusion. \\
+  EF-16 & RGPD & Consentement, export, effacement, conservation, journal d'audit chaîné. \\
+  EF-17 & Administration & Modération, demandes RGPD, supervision des modèles, santé des scrapers. \\
+  \bottomrule
+  \caption{Exigences fonctionnelles.}\label{tab:fr}
+\end{xltabular}
+
+\section{Exigences non fonctionnelles}
+
+\begin{xltabular}{\textwidth}{@{}l p{4.2cm} X@{}}
+  \toprule
+  \textbf{\sffamily Réf.} & \textbf{\sffamily Exigence} & \textbf{\sffamily Comment elle est satisfaite} \\
+  \midrule\endhead
+  ENF-01 & Explicable et reproductible & Le score est une formule ; la sortie d'un modèle n'y entre qu'après vérification. \\
+  ENF-02 & Fonctionne sans modèle de langage & Chaque appel de modèle a un repli déterministe (\og mode dégradé\fg{}). \\
+  ENF-03 & Résiste à l'injection de consignes & Motifs d'injection retirés et signalés ; citations vérifiées ; le modèle ne produit jamais le chiffre. \\
+  ENF-04 & Données personnelles minimisées & Ni photo, ni date de naissance, ni nationalité utilisées ; données masquées avant tout appel externe. \\
+  ENF-05 & Tourne sur un ordinateur portable & 8 conteneurs dans environ 6 Go de mémoire Docker, CPU uniquement. \\
+  ENF-06 & Parcours candidat réactif & Postuler répond immédiatement ; le scoring s'exécute dans un worker. \\
+  ENF-07 & Maîtrise des coûts & API payantes utilisées seulement là où leur intérêt est mesuré, derrière une liste d'autorisation par fonction. \\
+  ENF-08 & Déploiement en une commande & \code{docker compose up -d --build} ; les migrations s'exécutent au démarrage. \\
+  \bottomrule
+  \caption{Exigences non fonctionnelles.}\label{tab:nfr}
+\end{xltabular}

@@ -1,0 +1,271 @@
+% =====================================================================
+\chapter{Tests}\label{ch:testing}
+
+\section{Stratégie}
+
+La suite backend s'exécute sur une vraie base de test PostgreSQL (la base de Compose, un schéma
+séparé), et non sur un substitut en mémoire : pgvector, les requêtes JSONB, le verrou consultatif
+de la chaîne d'audit et les migrations se comportent exactement comme en production. Elle tourne en
+moins d'une minute avec \file{scripts/test-backend.sh}, ce qui permet de la lancer après chaque
+modification.
+
+\begin{xltabular}{\textwidth}{@{}p{4.2cm} p{1.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Fichier} & \textbf{\sffamily Tests} & \textbf{\sffamily Couvre} \\
+  \midrule\endhead
+  \file{test\_flow.py} & 6 & Le parcours complet candidature $\rightarrow$ score $\rightarrow$ présélection $\rightarrow$ décision. \\
+  \file{test\_security.py} & 18 & Vérification, double authentification, changement de mot de passe, isolation des organisations, limitation de débit, liens magiques. \\
+  \file{test\_ai.py} & 21 & Lecture, extraction (dont le cas réel d'un CV à deux colonnes), injection, données personnelles, règles de score. \\
+  \file{test\_ai\_search.py} & 4 & Seuil de pertinence, repli par mots-clés, section externe, organisations et boîte de réception. \\
+  \file{test\_providers.py} & 8 & Paramètres, valeurs vides, liste d'autorisation du modèle, ancrage des offres extraites. \\
+  \file{test\_calibration.py} & 3 & L'outillage de calibration des embeddings. \\
+  \file{test\_interview.py} & 8 & Invitation, consentement, une question à la fois, départ, page silencieuse, réponse vocale, effacement de l'audio, score hybride. \\
+  \file{test\_interview\_logic.py} & 8 & Extraction des lacunes, formulation ancrée des questions, crédits, plafonds. \\
+  \file{test\_ml.py} & 5 & Caractéristiques, test d'entraînement, garde du fournisseur, équilibre du jeu de défi. \\
+  \file{test\_notifications.py} & 6 & Liste d'exclusion, idempotence, résumé, rappels, alertes immédiates. \\
+  \file{test\_scraping.py} & 9 & robots.txt, détection du blocage, lecture du JSON-LD sur de vraies pages réduites. \\
+  \file{test\_scrape\_runner.py} & 8 & Collecte incrémentale, dédoublonnage, expiration, état de santé. \\
+  \pagebreak
+  \file{test\_external\_jobs.py} & 5 & Vocabulaire des contrats, nettoyage des URL, clés de dédoublonnage. \\
+  \file{test\_assistant.py}, \file{test\_agent.py} & 16, 9 & Les outils de l'assistant recruteur et sa boucle d'agent. \\
+  \bottomrule
+  \caption{La suite backend : 134 fonctions de test dans 15 fichiers, 203 cas une fois
+  paramétrés, tous réussis.}\label{tab:tests}
+\end{xltabular}
+
+\begin{decision}{Chaque bogue trouvé en conditions réelles reçoit un test qui échoue sans la correction}
+L'entretien faible qui baissait un score, le paramètre vide qui faisait planter le démarrage, le CV
+lu comme six ans d'expérience, l'entretien auquel on pouvait répondre dans le désordre : chacun a un
+test de non-régression écrit sur le cas réel, rouge avant la correction et vert après.
+\end{decision}
+
+\section{Au-delà de la suite backend}
+
+Un test de bout en bout parcourt les écrans principaux, un test d'accessibilité (axe-core) échoue
+sur les violations critiques, et un workflow d'intégration continue exécute les suites à chaque
+push. Chaque modification de l'interface a en outre été vérifiée dans un vrai navigateur avant
+d'être déclarée terminée.
+
+\section{Ce qui n'est pas couvert}
+
+\begin{itemize}
+  \item Pas de tests unitaires du front-end : l'interface est vérifiée par la compilation
+        TypeScript, le test de bout en bout et l'usage manuel.
+  \item Pas de test de charge : la plateforme a été utilisée par quelques personnes, pas par des
+        centaines en même temps.
+  \item La qualité des modèles sur de \emph{vrais} candidats : les outils de mesure existent, les
+        vraies données notées pas encore.
+\end{itemize}
+
+% =====================================================================
+\chapter{Déploiement et exploitation}\label{ch:deploy}
+
+\section{Les services}
+
+\begin{xltabular}{\textwidth}{@{}p{1.6cm} p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Service} & \textbf{\sffamily Image} & \textbf{\sffamily Rôle} \\
+  \midrule\endhead
+  caddy & {\NoAutoSpacing caddy:2-alpine} & Point d'entrée public, HTTPS automatique, corps limité à 12 Mo, HSTS. \\
+  web & construite ici (Node) & Serveur Next.js. \\
+  api & construite ici (Python 3.12) & FastAPI ; exécute les migrations au démarrage. \\
+  embed & construite ici & Service bge-m3, mémoire limitée à 4 Go, modèle dans un volume. \\
+  worker & même image que api & Celery, files \code{scoring} et \code{low}, 2 processus. \\
+  beat & même image que api & Le planificateur. \\
+  db & {\NoAutoSpacing pgvector/\allowbreak pgvector:pg16} & Base de données avec contrôle de santé ; données dans un volume. \\
+  redis & {\NoAutoSpacing redis:7-alpine} & File et caches, persistance append-only. \\
+  clamav & clamav/clamav & Antivirus facultatif pour les fichiers déposés (profil \code{antivirus}). \\
+  \bottomrule
+  \caption{\file{docker-compose.yml} au complet.}\label{tab:services}
+\end{xltabular}
+
+\section{Démarrer et modifier}
+
+\begin{lstlisting}[language={}]
+cp .env.example .env            # remplir les secrets ; ne jamais commiter .env
+docker compose up -d --build    # les migrations s'executent au demarrage de l'api
+docker compose exec api python -m app.cli seed-demo     # donnees de demonstration
+scripts/test-backend.sh         # la suite backend sur la base de Compose
+\end{lstlisting}
+
+\begin{gotcha}{Les images copient le code ; elles ne le montent pas}
+Une modification du code n'atteint un conteneur qu'après \code{docker compose build <service>} et
+\code{up -d}. Sur une machine avec peu de mémoire, les services doivent être construits un par un :
+des constructions en parallèle ont fait planter Docker Desktop pendant le projet.
+\end{gotcha}
+
+\section{Exploiter une petite machine}
+
+La machine de développement disposait d'environ 20 Go de RAM partagés entre Windows, le navigateur,
+le modèle de langage local et une machine virtuelle Docker limitée à 6 Go. Deux incidents ont
+façonné les règles d'exploitation.
+
+\begin{gotcha}{Docker s'est figé quand le disque s'est rempli}
+Les constructions d'images successives ont rempli le cache jusqu'à ce que le disque {\NoAutoSpacing C:} n'ait plus
+que 4 Mo libres. Docker ne répondait plus, et une sauvegarde de la base a été écrite incomplète. La
+solution a été de libérer de l'espace uniquement dans le cache de construction et les images
+inutilisées de ce projet --- après les avoir listés, car les images d'un autre projet vivaient sur
+le même Docker ---, de redémarrer Docker Desktop, et de vérifier la taille de chaque sauvegarde
+avant de s'y fier. La règle depuis : vérifier l'espace libre avant une reconstruction, et ne jamais
+supprimer ce qui ne peut pas être attribué à ce projet.
+\end{gotcha}
+
+\begin{gotcha}{Le modèle local et Docker se disputent la mémoire}
+Avec Docker utilisant ses 6 Go, le contexte par défaut de phi3 ne tenait pas dans ce qui restait.
+Le modèle dérivé \code{phi3-tm}, avec un contexte plus petit, a réglé le problème
+(chapitre~\ref{ch:llm}) ; le conteneur d'embeddings est limité à 4 Go et en utilise environ 2,2.
+\end{gotcha}
+
+% =====================================================================
+\chapter{Sécurité, vie privée et RGPD}\label{ch:security}
+
+\begin{xltabular}{\textwidth}{@{}p{3.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Sujet} & \textbf{\sffamily Traitement} \\
+  \midrule\endhead
+  Mots de passe et sessions & Hachage argon2 ; cookie signé \code{HttpOnly}, \code{SameSite=Lax} ; TOTP facultatif ; autres sessions déconnectées au changement de mot de passe. \\
+  Isolation & Chaque requête recruteur est limitée à l'organisation de l'appelant ; un identifiant étranger répond 404. \\
+  Fichiers déposés & Vérification du type réel, taille limitée, antivirus facultatif, stockage privé. \\
+  Documents non fiables & Suppression du texte caché, détection d'injection, masquage des données personnelles avant les appels aux modèles, citations vérifiées. \\
+  Abus & Limitation de débit Redis par IP et par e-mail sur les écritures publiques ; Cloudflare Turnstile facultatif. \\
+  Audit & Journal append-only chaîné par hachage avec contrôle d'intégrité ; l'écoute d'un enregistrement est journalisée. \\
+  Consentement & Consentements séparés pour la candidature, l'entretien et la réutilisation des réponses notées pour l'entraînement. \\
+  Droits & Export JSON, effacement (fichiers et enregistrements compris), examen humain sur demande, contestation d'une décision. \\
+  Minimisation & Ni photo, ni date de naissance, ni nationalité utilisées ou déduites ; le mode anonyme masque l'identité et la voix. \\
+  Conservation & 24 mois après la clôture d'une offre ; demandes d'effacement sous 30 jours. \\
+  Secrets & Uniquement dans \file{.env}, jamais commité ; les diffs sont analysés avant chaque commit. \\
+  \bottomrule
+  \caption{Mesures de sécurité et de protection des données.}\label{tab:security}
+\end{xltabular}
+
+\begin{decision}{Une personne décide, et le candidat peut en demander une}
+Aucun refus n'est automatique. Un candidat peut demander un examen humain de n'importe quelle
+candidature depuis son espace ; une telle candidature ne peut plus être refusée en lot. C'est le
+droit, prévu par le RGPD, de ne pas faire l'objet d'une décision fondée exclusivement sur un
+traitement automatisé, implémenté comme une fonctionnalité plutôt que comme une promesse.
+\end{decision}
+
+% =====================================================================
+\chapter{Limites et perspectives}\label{ch:limits}
+
+\section{Limites connues}
+
+\begin{itemize}
+  \item \textbf{La précision des modèles sur de vrais candidats est inconnue.} Le modèle de
+        qualité des réponses et le banc de classement sont validés sur des données synthétiques.
+  \item \textbf{Le modèle de langage local est petit.} Il ne fait que formuler les questions et
+        extraire les offres externes ; le jugement des exigences et la grille de l'entretien
+        utilisent des règles tant qu'un modèle plus puissant (Mistral) n'est pas configuré, et
+        l'assistant recruteur est désactivé.
+  \item \textbf{La calibration a utilisé des CV générés.} De vrais CV auront des cosinus plus
+        faibles ; les seuils devront être recalibrés sur des paires notées par des humains
+        (\code{tm calibrate-embeddings --export-for-rating}).
+  \item \textbf{Deux sites collectables}, tous deux orientés stages et premier emploi.
+  \item \textbf{Aucun serveur de messagerie configuré} en développement ; l'espace candidat
+        compense.
+  \item \textbf{Interface en anglais uniquement} ; les textes français et arabes existent mais
+        sont verrouillés.
+\end{itemize}
+
+\section{Prochaines étapes recommandées}
+
+\begin{enumerate}
+  \item Configurer un modèle de langage plus puissant et supprimer la liste d'autorisation.
+  \item Collecter, avec consentement, des notes confirmées par les recruteurs et mesurer à nouveau
+        le modèle de qualité des réponses sur ces données.
+  \item Recalibrer les seuils sémantiques sur 60 paires CV/offre notées par des humains.
+  \item Réessayer Anapec et Mjobs depuis un autre réseau ; n'ajouter des sites qu'après la même
+        vérification de faisabilité.
+  \item Ajouter les offres enregistrées, les alertes sur les offres externes et des préférences
+        d'e-mail par type.
+\end{enumerate}
+
+% =====================================================================
+\chapter{Méthode et gestion de projet}\label{ch:method}
+
+\section{Organisation du travail}
+
+Le projet est parti d'un cahier des charges écrit (v1.3) et a été livré par petits incréments,
+chacun se terminant par une plateforme fonctionnelle et testée plutôt que par un document. Un
+journal de tâches partagé (\file{TASKS.md}) et de courts rapports dans \file{agents/reports/} ont
+consigné chaque session : ce qui a été fait, ce qui a été mesuré, ce qui restait ouvert.
+
+\begin{xltabular}{\textwidth}{@{}p{2.4cm} p{3.0cm} X@{}}
+  \toprule
+  \textbf{\sffamily Incrément} & \textbf{\sffamily Dates} & \textbf{\sffamily Contenu} \\
+  \midrule\endhead
+  1 & 9 -- 17 nov. 2026 & Cahier des charges ; plateforme de base (API, chaîne IA, score, présélection, RGPD, Docker, CI) ; lot sécurité ; assistant recruteur. \\
+  2 & 7 -- 19 déc. 2026 & Corrections ; recherche par CV et seuil de la recherche IA ; offres externes : recherche web, puis scrapers joblia.ma et stagiaires.ma. \\
+  3 & 20 déc. 2026 & Scrapers quotidiens avec suivi de santé ; entretien IA ; modèle de qualité des réponses ; automatisation des e-mails ; passage à bge-m3 ; modèle de langage hybride. \\
+  4 & 20 -- 21 déc. 2026 & Refonte de l'interface ; correction de l'extraction sur un vrai CV ; espace candidat ; entretien vocal. \\
+  \bottomrule
+  \caption{Les incréments, d'après l'historique du dépôt (56 commits).}\label{tab:increments}
+\end{xltabular}
+
+\begin{decision}{Un développement assisté par l'IA, avec un humain responsable de chaque décision}
+Une grande partie de l'implémentation a été écrite avec un assistant de programmation IA (Claude
+Code), ce qui est visible dans l'historique des commits. Son usage a suivi la même règle que la
+plateforme : l'assistant proposait et implémentait ; nous décidions du périmètre, des arbitrages
+(modèles payants ou locaux, ce qui peut être supprimé, quels chiffres peuvent être présentés) et
+vérifiions chaque étape sur le système en marche. Les règles permanentes --- aucune clé payante sans
+demander, analyser chaque diff à la recherche de secrets, ne jamais présenter une précision
+synthétique comme réelle --- ont été écrites dans les instructions du projet afin de s'appliquer à
+chaque session.
+\end{decision}
+
+\section{Équipe}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Membre} & \textbf{\sffamily Principales contributions} \\
+  \midrule
+  Yassine Sinif & [à compléter par les auteurs] \\
+  El Mehdi Benali & [à compléter par les auteurs] \\
+  \bottomrule
+\end{tabularx}
+\captionof{table}{Qui a fait quoi.}\label{tab:team}
+\end{center}
+
+% =====================================================================
+\chapter{Présentation de l'interface}\label{ch:ui}
+
+Captures d'écran de la plateforme en fonctionnement (l'interface est en anglais). Les figures dont
+le fichier n'est pas encore dans \file{report/figures/} apparaissent sous forme de cadres
+étiquetés, afin que le document compile toujours.
+
+\section{Pages publiques}
+
+\figslot{01-home.jpg}{La page d'accueil : un seul champ de recherche avec trois modes --- décrire
+ce que l'on cherche, rechercher par CV, ou filtres.}{0.40}
+\figslot{02-jobs.jpg}{Les offres TalentMatch : filtres à gauche, résultats à droite ; chaque
+carte indique la ville, le mode de travail, le contrat et l'ancienneté.}{0.40}
+\figslot{03-external-jobs.jpg}{Les offres externes : les trois mêmes recherches sur les offres
+trouvées sur d'autres sites ; les cartes ouvrent l'annonce d'origine.}{0.40}
+
+\section{Espace candidat}
+
+\figslot{04-candidate-overview.jpg}{Vue d'ensemble : un bandeau d'entretien, les compteurs
+(candidatures, entretiens, offres, retenues, non retenues) et des recommandations.}{0.40}
+\figslot{05-candidate-profile.jpg}{Profil et CV : le profil extrait à gauche, ce qui a été lu
+dans le CV à droite.}{0.40}
+\figslot{06-candidate-applications.jpg}{Les candidatures, filtrables par statut, avec des
+indicateurs d'entretien.}{0.40}
+\figslot{07-application-detail.jpg}{Une candidature : où elle en est, l'état de l'entretien et
+la chronologie.}{0.40}
+\figslot{08-interviews.jpg}{Les entretiens : chacun avec son bouton Start.}{0.40}
+\figslot{09-interview-intro.jpg}{L'entretien avant son début : nombre de questions, durée prévue,
+échéance, règles et consentements.}{0.40}
+\figslot{10-interview-question.jpg}{Une question à la fois : lue à voix haute, répondue à l'oral
+ou par écrit.}{0.40}
+
+\section{Recruteur et administrateur}
+
+\figslot{11-recruiter-jobs.jpg}{Les offres publiées, avec les statistiques de
+l'organisation.}{0.40}
+\figslot{12-recruiter-inbox.jpg}{La boîte de réception des candidatures, toutes offres
+confondues, avec score, statut et état de l'entretien IA.}{0.40}
+\figslot{13-recruiter-interview.jpg}{Le panneau d'entretien d'une candidature : réponses orales
+avec audio, transcription, note et avis du modèle.}{0.40}
+\figslot{14-admin.jpg}{Administration : modération, audit, supervision de l'IA, sources, modèle
+ML.}{0.40}

@@ -1,0 +1,176 @@
+% =====================================================================
+\appendix
+\renewcommand{\thetable}{\Alph{chapter}.\arabic{table}}
+\renewcommand{\thefigure}{\Alph{chapter}.\arabic{figure}}
+
+\chapter{Référence de l'API}\label{app:api}
+
+\textbf{P} public (débit limité), \textbf{T} jeton du lien de suivi, \textbf{C} candidat,
+\textbf{R} recruteur (limité à l'organisation), \textbf{A} administrateur de la plateforme. La liste
+complète et à jour est générée par l'API à l'adresse \code{/api/docs}.
+
+\begin{xltabular}{\textwidth}{@{}c p{6.3cm} X@{}}
+  \toprule
+   & \textbf{\sffamily Point d'accès} & \textbf{\sffamily Rôle} \\
+  \midrule\endhead
+  \multicolumn{3}{@{}l}{\textbf{\sffamily Authentification --- \code{/api/auth}, \code{/api/org}}} \\
+  P & \code{POST register, login, logout, verify, forgot, reset} & Comptes et récupération. \\
+  -- & \code{GET me} ; \code{POST password} ; \code{POST totp/setup, enable, disable} & Son propre compte et la double authentification. \\
+  R & \code{GET/PUT /org} ; \code{GET/POST /org/members} & Profil et membres de l'organisation. \\
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{\sffamily Public --- \code{/api/public}}} \\
+  P & \code{GET jobs} (\code{q}, \code{city}, \code{remote}, \code{contract}, \code{mode=ai}) & Offres de la plateforme : mots-clés ou recherche IA. \\
+  P & \code{GET jobs/\{slug\}} ; \code{POST jobs/search-by-cv} & Détail d'une offre ; classer les offres selon un CV (non conservé). \\
+  P & \code{GET external-jobs} ; \code{POST external-jobs/search-by-cv} & La section externe. \\
+  P & \code{GET organizations}, \code{organizations/\{slug\}} & Entreprises qui recrutent et leurs offres. \\
+  P & \code{POST jobs/\{slug\}/apply}, \code{jobs/\{slug\}/extract-cv} & Candidature invitée ; pré-remplissage depuis un CV. \\
+  T & \code{GET track/\{token\}} ; \code{POST withdraw, human-review, erase} ; \code{GET export} & La page privée de la candidature. \\
+  T & \code{track/\{token\}/interview} : \code{GET}, \code{POST start, ping, answer, voice, next, leave} & L'entretien par lien. \\
+  P & \code{GET/POST unsubscribe/\{token\}}, \code{resubscribe} & Désinscription des e-mails facultatifs. \\
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{\sffamily Candidat --- \code{/api/candidate}}} \\
+  C & \code{GET/PUT profile} ; \code{POST profile/cv} & Profil issu du CV, visibilité, alertes. \\
+  C & \code{GET recommendations} ; \code{POST apply/\{slug\}} & \og Pour vous\fg{} ; candidature en un clic. \\
+  C & \code{GET applications}, \code{applications/\{id\}} ; \code{GET stats} & Candidatures avec état de l'entretien et chronologie. \\
+  C & \code{POST applications/\{id\}/withdraw, human-review} & Actions du candidat. \\
+  C & \code{applications/\{id\}/interview} : les sept mêmes routes que par lien & L'entretien dans l'espace candidat. \\
+  C & \code{GET export} ; \code{POST erase} & Droits sur les données. \\
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{\sffamily Recruteur --- \code{/api}}} \\
+  R & \code{POST jobs/extract, jobs/chat, jobs/quality} & Les cinq canaux de saisie d'offre et le contrôle qualité. \\
+  R & \code{GET/POST jobs} ; \code{GET/PUT jobs/\{id\}} ; \code{POST publish, close, duplicate} & Cycle de vie des offres et versions. \\
+  R & \code{PUT jobs/\{id\}/policy, weights, blind} & Politique de présélection, pondérations, tri anonyme. \\
+  R & \code{GET jobs/\{id\}/shortlist, snapshots, analytics, talents} & La présélection expliquée et son historique. \\
+  R & \code{GET applications} (\code{status}, \code{job\_id}, \code{interview}, \code{q}, \code{sort}) & La boîte de réception toutes offres confondues. \\
+  R & \code{GET applications/\{id\}}, \code{applications/\{id\}/cv} & Candidature avec preuves ; le fichier CV. \\
+  R & \code{POST applications/\{id\}/move, undo-reject, pin, feedback, reprocess} ; \code{POST jobs/\{id\}/bulk-reject} & Décisions. \\
+  R & \code{GET applications/\{id\}/interview} ; \code{POST interview/invite, interview/evaluate} & Le panneau d'entretien. \\
+  R & \code{POST interview/answers/\{id\}/rating} ; \code{GET interview/answers/\{id\}/audio} & Confirmer une note ; écouter une réponse orale. \\
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{\sffamily Administration --- \code{/api/admin}}} \\
+  A & \code{GET stats} ; \code{GET/PUT organizations, jobs} & Statistiques et modération. \\
+  A & \code{GET requests} ; \code{POST requests/\{id\}} & Demandes des personnes concernées. \\
+  A & \code{GET audit}, \code{audit/verify} & Le journal d'audit et son intégrité. \\
+  A & \code{GET ai, sources, ml-model, feedback} & Supervision des modèles, santé des scrapers, fiche du modèle. \\
+  \bottomrule
+  \caption{Référence des points d'accès.}\label{tab:api}
+\end{xltabular}
+
+% =====================================================================
+\chapter{Variables d'environnement}\label{app:env}
+
+\begin{xltabular}{\textwidth}{@{}p{4.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Variable} & \textbf{\sffamily Rôle} \\
+  \midrule\endhead
+  \code{DOMAIN}, \code{PUBLIC\_URL} & Nom d'hôte servi par Caddy ; URL publique de base dans les e-mails. \\
+  \code{SECRET\_KEY} & Signe les sessions, les liens magiques et les jetons de désinscription. \\
+  \code{POSTGRES\_PASSWORD} & Mot de passe de la base de données. \\
+  \code{ADMIN\_EMAIL}, \code{ADMIN\_PASSWORD} & Le premier administrateur de la plateforme (créé une fois). \\
+  \code{COOKIE\_SECURE}, \code{CORS\_ORIGINS} & Attribut du cookie derrière HTTPS ; origines autorisées. \\
+  \code{MISTRAL\_API\_KEY}, \code{MISTRAL\_BASE\_URL}, \code{LLM\_MODEL} & Le point d'accès du modèle de langage (tout point compatible OpenAI, local ou hébergé). \\
+  \code{LLM\_KINDS}, \code{LLM\_TIMEOUT} & Fonctions autorisées à appeler le modèle (vide = toutes) ; délai d'expiration. \\
+  \code{OCR\_MODEL}, \code{OCR\_BASE\_URL}, \code{OCR\_API\_KEY} & OCR facultatif pour les CV en image. \\
+  \code{EMBEDDINGS\_PROVIDER} & \code{bge-m3} (production) ou \code{hash} (tests hors ligne). \\
+  \code{SEM\_LOW}, \code{SEM\_HIGH} & La bande du sous-score sémantique (0,51 ; 0,78). \\
+  \code{AI\_SEARCH\_MIN\_COS} & Le seuil de pertinence de la recherche IA (0,45 ; vide = \code{SEM\_LOW}). \\
+  \code{AI\_DAILY\_CV\_CAP\_PER\_ORG}, \code{AI\_DAILY\_CHAT\_CAP\_PER\_ORG} & Plafonds quotidiens d'usage des modèles par organisation. \\
+  \code{STT\_API\_KEY}, \code{STT\_BASE\_URL}, \code{STT\_MODEL} & Transcription de la parole pour l'entretien vocal (clé vide = réponses écrites uniquement). \\
+  \code{TAVILY\_API\_KEY} & La source de recherche web des offres externes. \\
+  \code{SMTP\_HOST}, \code{SMTP\_PORT}, \code{SMTP\_USER}, \code{SMTP\_PASSWORD}, \code{MAIL\_FROM} & Courrier sortant ; hôte vide = boîte d'envoi en mémoire. \\
+  \code{STORAGE\_BACKEND}, \code{MAX\_UPLOAD\_MB} & Stockage local ou compatible S3 ; taille maximale des fichiers. \\
+  \code{CLAMAV\_HOST}, \code{TURNSTILE\_SECRET} & Antivirus et captcha facultatifs. \\
+  \pagebreak
+  \code{NOTICE\_VERSION}, \code{RETENTION\_MONTHS}, \code{ERASURE\_DAYS} & Version de la notice d'information ; conservation ; délai d'effacement. \\
+  \code{REJECT\_UNDO\_MINUTES} & Le délai d'annulation avant qu'un refus n'atteigne le candidat. \\
+  \code{SENTRY\_DSN} & Remontée d'erreurs facultative. \\
+  \bottomrule
+  \caption{Toutes les variables, telles que documentées dans \file{.env.example}. Les commentaires
+  vont sur leur propre ligne, jamais après une valeur.}\label{tab:env}
+\end{xltabular}
+
+% =====================================================================
+\chapter{Dictionnaire des données}\label{app:data}
+
+\begin{xltabular}{\textwidth}{@{}p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Table} & \textbf{\sffamily Contenu} \\
+  \midrule\endhead
+  \code{users} & Comptes : e-mail, hachage argon2, rôle (candidate, recruiter, platform\_admin), vérification, TOTP, langue. \\
+  \code{organizations}, \code{memberships} & Les entreprises et ceux qui recrutent pour elles ; vérification et statut. \\
+  \code{jobs}, \code{job\_versions} & Une offre et ses brouillons successifs (JSON), chacun avec un vecteur ; politique, pondérations, mode anonyme. \\
+  \code{job\_alerts} & Préférences d'alerte des candidats. \\
+  \code{applicants} & La personne derrière les candidatures (peut ne pas avoir de compte). \\
+  \code{candidate\_profiles} & Le profil d'un candidat connecté issu de son CV, avec vecteur, visibilité et alertes. \\
+  \code{documents} & Fichiers déposés : clé de stockage, type, taille, hachage, texte extrait, qualité, signalements. \\
+  \code{applications} & Offre + candidat + document, profil figé, vecteur, statut, état du traitement, hachage du lien magique. \\
+  \code{scores} & Total, sous-scores, détail, signalements, totaux CV et entretien, indicateur provisoire. \\
+  \code{shortlist\_snapshots} & Chaque recalcul d'une présélection, avec sa différence. \\
+  \code{application\_events} & Chaque changement de statut avec son auteur (humain, système, candidat) et son motif. \\
+  \code{feedback} & Accord ou désaccord du recruteur avec l'évaluation de l'IA. \\
+  \code{interviews} & Statut, langue, consentements, question courante, dernier signal de présence, motif de fin, dates. \\
+  \code{interview\_questions} & Questions ordonnées, leur type et leur cible (compétence, exigence, expérience). \\
+  \code{interview\_answers} & Texte, mode de saisie, clé de l'enregistrement, format et durée. \\
+  \code{answer\_evaluations} & Notes de la grille, indicateur pratique, preuves vérifiées, plafonds, étiquette et confiance ML, note du recruteur. \\
+  \code{answer\_feedback} & Notes confirmées par les recruteurs conservées pour l'entraînement, seulement avec consentement, sans le nom. \\
+  \code{external\_jobs} & Offres d'autres sites : source, URL, clés de dédoublonnage et de contenu, vecteur, dernière vue, statut. \\
+  \code{scrape\_runs} & Une ligne par exécution de scraper avec ses statistiques et son état de santé. \\
+  \code{consent\_records}, \code{data\_subject\_requests} & Consentements donnés et retirés ; demandes d'accès et d'effacement avec échéances. \\
+  \code{audit\_events} & Le journal d'audit chaîné par hachage. \\
+  \code{llm\_calls} & Chaque appel de modèle : fonction, modèle, jetons, latence, dégradé ou non. \\
+  \code{email\_suppressions}, \code{email\_log} & Adresses désinscrites ; journal d'idempotence des e-mails facultatifs. \\
+  \bottomrule
+  \caption{Les 27 tables (\file{backend/app/models.py}).}\label{tab:dict}
+\end{xltabular}
+
+% =====================================================================
+\chapter{Glossaire}\label{app:glossary}
+
+\begin{xltabular}{\textwidth}{@{}p{3.6cm} X@{}}
+  \toprule
+  \textbf{\sffamily Terme} & \textbf{\sffamily Définition dans ce système} \\
+  \midrule\endhead
+  Calibration & Choix des seuils de cosinus à partir de distributions mesurées. \\
+  Clé de contenu & Hachage du titre, de l'entreprise et de la ville, utilisé pour fusionner la même offre publiée sur deux sites. \\
+  Contrefactuel & Le changement qui augmenterait le plus le score d'un candidat. \\
+  Critère éliminatoire & Un critère indispensable fixé par le recruteur ; une information inconnue n'élimine jamais. \\
+  Embedding & Un vecteur de 1\,024 nombres représentant le sens d'un texte (bge-m3). \\
+  File de relecture & Candidatures qu'une personne doit lire (document illisible, cas limite). \\
+  Lacune & Ce que le CV laisse flou : la source des questions d'entretien. \\
+  Lien magique & Un lien signé, propre à une candidature, pour les candidats sans compte. \\
+  Mode anonyme & Tri sans identité : l'identité (et la voix) restent masquées jusqu'à ce qu'une personne fasse avancer le candidat. \\
+  Mode dégradé & Fonctionnement sans modèle de langage : des règles partout, scores marqués provisoires. \\
+  Politique de présélection & Top N, seuil, ou top N au-dessus d'un plancher --- un paramètre de l'offre. \\
+  Total hybride & $\max(\text{cv}, (1-w)\,\text{cv} + w\,\text{entretien})$, $w \leq 0{,}20$. \\
+  Vérification d'ancrage & Contrôle que chaque valeur renvoyée par un modèle figure dans son texte source. \\
+  \bottomrule
+  \caption{Glossaire.}\label{tab:glossary}
+\end{xltabular}
+
+% =====================================================================
+\chapter{Traçabilité des exigences}\label{app:trace}
+
+\begin{xltabular}{\textwidth}{@{}l p{5.4cm} X@{}}
+  \toprule
+  \textbf{\sffamily Réf.} & \textbf{\sffamily Implémentée dans} & \textbf{\sffamily Vérifiée par} \\
+  \midrule\endhead
+  EF-01 & \file{ai/jobs\_ai.py}, \file{schemas.py} & \file{test\_flow.py}, usage \\
+  EF-02 & \file{ai/parsing.py}, \file{ai/extraction.py} & \file{test\_ai.py} (dont un vrai CV à deux colonnes) \\
+  EF-03 & \file{ai/scoring.py} & \file{test\_ai.py}, \file{test\_flow.py} \\
+  EF-04 & \file{ai/shortlist.py}, \file{services.py} & \file{test\_flow.py} \\
+  EF-05 & \file{services.py} (\code{HUMAN\_TRANSITIONS}) & \file{test\_flow.py}, \file{test\_security.py} \\
+  EF-06 & \file{routers/public.py}, \file{ai/embeddings.py}, \file{embed/} & \file{test\_ai\_search.py}, requêtes réelles \\
+  EF-07 & \file{matching.py}, \file{notifications.py} & \file{test\_notifications.py} \\
+  EF-08 & \file{ai/interview.py}, \file{interview\_service.py} & \file{test\_interview*.py} \\
+  EF-09 & \file{ai/speech.py}, \file{InterviewRoom.tsx} & \file{test\_interview.py} (voix), essai réel avec Whisper \\
+  EF-10 & \file{routers/interview\_api.py}, \file{tasks.py} & \file{test\_interview.py} (ordre, départ, silence) \\
+  EF-11 & \file{ai/interview\_scoring.py} & \file{test\_interview.py} (ne baisse jamais) \\
+  EF-12 & \file{ml/} & \file{test\_ml.py}, rapport d'évaluation \\
+  EF-13 & \file{routers/candidate.py}, \file{app/candidate/*} & usage, vérifications dans le navigateur \\
+  EF-14 & \file{ai/scraping.py}, \file{ai/scrape\_runner.py}, \file{ai/external\_jobs.py} & \file{test\_scraping.py}, \file{test\_scrape\_runner.py}, \file{test\_external\_jobs.py} \\
+  EF-15 & \file{notifications.py}, \file{tasks.py} & \file{test\_notifications.py} \\
+  EF-16 & \file{services.py}, \file{audit.py} & \file{test\_security.py}, \file{test\_interview.py} (effacement de l'audio) \\
+  EF-17 & \file{routers/admin.py} & usage \\
+  \bottomrule
+  \caption{Où vit chaque exigence fonctionnelle et ce qui la vérifie.}\label{tab:trace}
+\end{xltabular}
