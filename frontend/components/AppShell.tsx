@@ -8,7 +8,7 @@ import LanguageSelect from "./nav/LanguageSelect";
 import VerifyBanner from "./VerifyBanner";
 import {
   IconBriefcase, IconBuilding, IconGlobe, IconHome, IconInbox, IconLightbulb, IconLock, IconLogOut, IconMenu,
-  IconPlus, IconSettings, IconShield, IconUser, IconX,
+  IconPlus, IconSearch, IconSettings, IconShield, IconUser, IconX,
 } from "./icons";
 
 export type Area = "candidate" | "recruiter" | "admin";
@@ -27,6 +27,7 @@ const NAV: Record<Area, Group[]> = {
       { href: "/jobs", label: "TalentMatch jobs", Icon: IconBriefcase },
       { href: "/external-jobs", label: "External jobs", Icon: IconGlobe },
       { href: "/companies", label: "Companies", Icon: IconBuilding },
+      { href: "/how-ai-works", label: "How the AI works", Icon: IconLightbulb },
     ] },
   ],
   recruiter: [
@@ -36,16 +37,19 @@ const NAV: Record<Area, Group[]> = {
       { href: "/recruiter/jobs/new", label: "New job post", Icon: IconPlus },
       { href: "/recruiter/org", label: "Organization", Icon: IconBuilding },
     ] },
-    { title: "Resources", items: [
+    { title: "Browse", items: [
+      { href: "/jobs", label: "All jobs", Icon: IconSearch },
+      { href: "/companies", label: "Companies", Icon: IconBuilding },
       { href: "/how-ai-works", label: "How the AI works", Icon: IconLightbulb },
-      { href: "/", label: "Public site", Icon: IconGlobe },
     ] },
   ],
   admin: [
     { items: [{ href: "/admin", label: "Administration", Icon: IconShield }] },
-    { title: "Resources", items: [
+    { title: "Browse", items: [
+      { href: "/jobs", label: "All jobs", Icon: IconSearch },
+      { href: "/external-jobs", label: "External jobs", Icon: IconGlobe },
+      { href: "/companies", label: "Companies", Icon: IconBuilding },
       { href: "/how-ai-works", label: "How the AI works", Icon: IconLightbulb },
-      { href: "/", label: "Public site", Icon: IconGlobe },
     ] },
   ],
 };
@@ -58,7 +62,7 @@ export default function AppShell({ area, children }: { area: Area; children: Rea
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
 
-  const all = NAV[area].flatMap((g) => g.items).filter((i) => i.href !== "/");
+  const all = NAV[area].flatMap((g) => g.items);
   const active = all.filter((i) => path === i.href || path.startsWith(i.href + "/"))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
   const nav = (

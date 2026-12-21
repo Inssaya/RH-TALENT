@@ -172,9 +172,15 @@ def one_click(slug: str, request: Request, user: User = Depends(verified_user), 
 
 @router.get("/applications")
 def my_applications(user: User = Depends(candidate), db: Session = Depends(get_db)):
+    from ..models import Interview
     apps = db.scalars(select(Application).join(Applicant).where(Applicant.user_id == user.id)
                       .order_by(Application.submitted_at.desc())).all()
-    return [{"id": str(a.id), **tracking_view(a)} for a in apps]
+    ivs = {i.application_id: i for i in db.scalars(select(Interview).where(Interview.application_id.in_([a.id for a in apps])))} if apps else {}
+
+    def iv_out(a):
+        i = ivs.get(a.id)
+        return {"status": i.status, "expires_at": i.expires_at.isoformat() if i.expires_at else None} if i else None
+    return [{"id": str(a.id), **tracking_view(a), "interview": iv_out(a)} for a in apps]
 
 
 @router.get("/stats")
@@ -259,3 +265,45 @@ def erase(user: User = Depends(candidate), db: Session = Depends(get_db)):
     req.status, req.completed_at, req.report = "done", now(), report
     audit.log(db, "gdpr.erasure_done", actor_label="candidate", resource=f"dsr:{req.id}", payload=report)
     return {"ok": True, "report": report}
+
+
+# ---------------------------------------------------------------- AI interview, for signed-in candidates
+# Same flow as the tracking-link pages (/public/track/{token}/interview...), reached from the candidate space.
+from .public import InterviewAnswerIn, InterviewStartIn, _interview  # noqa: E402
+
+
+@router.get("/applications/{app_id}/interview")
+def interview_get(app_id: str, user: User = Depends(candidate), db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    app = _own(db, user, app_id)
+    return svc.candidate_view(app, _interview(db, app))
+
+
+@router.post("/applications/{app_id}/interview/start")
+def interview_start(app_id: str, body: InterviewStartIn, user: User = Depends(candidate), db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    app = _own(db, user, app_id)
+    iv = _interview(db, app)
+    svc.start(db, app, iv, body.consent_interview, body.consent_training)
+    return svc.candidate_view(app, iv)
+
+
+@router.post("/applications/{app_id}/interview/answer")
+def interview_answer(app_id: str, body: InterviewAnswerIn, user: User = Depends(candidate), db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    iv = _interview(db, _own(db, user, app_id))
+    svc.save_answer(db, iv, body.question_id, body.text)
+    return {"ok": True}
+
+
+@router.post("/applications/{app_id}/interview/complete")
+def interview_complete(app_id: str, user: User = Depends(candidate), db: Session = Depends(get_db)):
+    from .. import interview_service as svc
+    from ..tasks import enqueue, evaluate_interview
+    app = _own(db, user, app_id)
+    iv = _interview(db, app)
+    svc.complete(db, iv)
+    db.commit()  # the worker must see the finished interview
+    enqueue(evaluate_interview, str(iv.id))
+    return svc.candidate_view(app, iv)
+

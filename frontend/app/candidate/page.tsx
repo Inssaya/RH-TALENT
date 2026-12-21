@@ -26,13 +26,21 @@ function Sparkline({ data }: { data: { month: string; count: number }[] }) {
 
 export default function CandidateOverview() {
   const { t, user } = useApp();
-  const { profile, stats, recs } = useCandidate();
+  const { profile, stats, recs, apps } = useCandidate();
+  const waiting = apps.filter((a) => a.interview && ["invited", "started"].includes(a.interview.status));
   const first = (user?.full_name || "").split(" ")[0];
   return (
     <div className="space-y-8">
       <PageHeader title={first ? t("Welcome back, {name}", { name: first }) : t("Overview")}
                   subtitle={t("Your applications, your activity and the jobs that fit your profile.")}
                   actions={<Link href="/jobs" className="btn-primary">{t("Find jobs")}</Link>} />
+      {waiting.length > 0 && (
+        <div className="card flex flex-wrap items-center justify-between gap-4 border-violet-200 bg-violet-50/70">
+          <div><h2 className="h2">{t("An interview is waiting for you")}</h2>
+            <p className="muted mt-0.5">{waiting[0].job.title} · {waiting[0].job.organization}{waiting.length > 1 ? ` (+${waiting.length - 1})` : ""}</p></div>
+          <Link href={`/candidate/applications/${waiting[0].id}/interview`} className="btn-primary">{t("Take the interview")}</Link>
+        </div>
+      )}
       {!profile.exists && (
         <div className="card flex flex-wrap items-center justify-between gap-4 border-brand-100 bg-brand-50/60">
           <div><h2 className="h2">{t("Start with your CV")}</h2>

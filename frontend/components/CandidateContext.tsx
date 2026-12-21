@@ -9,7 +9,7 @@ export type Stats = {
   total: number; this_month: number; accepted: number; rejected: number;
   by_status: Record<string, number>; by_month: { month: string; count: number }[];
 };
-export type CandApp = Tracking & { id: string };
+export type CandApp = Tracking & { id: string; interview: { status: string; expires_at: string | null } | null };
 type Msg = { kind: "success" | "error"; text: string } | null;
 
 type Ctx = {
