@@ -20,6 +20,7 @@ export default function TrackingDetail({ data, onHumanReview }: { data: Tracking
       <p className="muted">{t("Submitted on")} {new Date(data.submitted_at).toLocaleDateString(locale)}</p>
       {data.status === "in_review" && <p>{t("Your application is being reviewed by the recruitment team.")}</p>}
       {data.status === "interview" && <Alert kind="success">{t("Good news: the recruiter wants to go further with you. They will contact you directly.")}</Alert>}
+      {data.status === "offer" && <Alert kind="success">{t("Great news: the recruiter made you an offer. They will contact you directly with the details.")}</Alert>}
       {data.status === "retained" && <Alert kind="success">{t("Congratulations, your application was selected.")}</Alert>}
       {data.explanation && (
         <div className="space-y-2 rounded-lg bg-slate-50 p-3">

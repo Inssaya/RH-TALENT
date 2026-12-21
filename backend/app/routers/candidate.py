@@ -3,7 +3,7 @@ from collections import Counter
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import audit, storage
@@ -187,8 +187,7 @@ def my_applications(user: User = Depends(candidate), db: Session = Depends(get_d
 def stats(user: User = Depends(candidate), db: Session = Depends(get_db), months: int = 6):
     """Candidate-facing KPIs: totals, status breakdown (candidate's own vocabulary, see
     services.candidate_status), and a zero-filled month-by-month trend for the last `months` months.
-    'accepted' is 'hired' only (candidate_status's 'retained' bucket) -- an offer is still in-progress,
-    not yet accepted, so it stays bucketed under 'interview' like everywhere else the candidate sees it."""
+    'accepted' is 'hired' only (candidate_status's 'retained' bucket); offers made are counted separately."""
     months = max(1, min(months, 24))
     apps = db.scalars(select(Application).join(Applicant).where(Applicant.user_id == user.id)).all()
     by_status = Counter(candidate_status(a) for a in apps)
@@ -209,6 +208,7 @@ def stats(user: User = Depends(candidate), db: Session = Depends(get_db), months
         "total": len(apps),
         "this_month": this_month,
         "accepted": by_status.get("retained", 0),
+        "offers": by_status.get("offer", 0) + by_status.get("retained", 0),
         "rejected": by_status.get("not_retained", 0),
         "by_status": dict(by_status),
         "by_month": by_month,
@@ -307,3 +307,37 @@ def interview_complete(app_id: str, user: User = Depends(candidate), db: Session
     enqueue(evaluate_interview, str(iv.id))
     return svc.candidate_view(app, iv)
 
+
+
+# Candidate-visible steps of an application, in their own vocabulary (internal moves like "shortlisted" stay hidden).
+_STEP = {"interview": "interview", "offer": "offer", "hired": "selected", "rejected": "not_selected", "withdrawn": "withdrawn"}
+
+
+@router.get("/applications/{app_id}")
+def application_detail(app_id: str, user: User = Depends(candidate), db: Session = Depends(get_db)):
+    from ..models import ApplicationEvent, Interview, InterviewAnswer, InterviewQuestion
+    app = _own(db, user, app_id)
+    steps = [{"kind": "applied", "at": app.submitted_at.isoformat()}]
+    iv = db.scalar(select(Interview).where(Interview.application_id == app.id))
+    if iv:
+        steps.append({"kind": "ai_interview_invited", "at": iv.invited_at.isoformat()})
+        if iv.completed_at:
+            steps.append({"kind": "ai_interview_sent", "at": iv.completed_at.isoformat()})
+    for e in db.scalars(select(ApplicationEvent).where(ApplicationEvent.application_id == app.id)
+                        .order_by(ApplicationEvent.created_at)):
+        kind = _STEP.get(e.to_status)
+        if kind == "not_selected" and app.pending_rejection_at:
+            continue  # not announced to the candidate yet
+        if kind and e.to_status != e.from_status:
+            steps.append({"kind": kind, "at": e.created_at.isoformat()})
+    steps.sort(key=lambda s: s["at"])
+    interview = None
+    if iv:
+        total = db.scalar(select(func.count()).select_from(InterviewQuestion).where(InterviewQuestion.interview_id == iv.id)) or 0
+        answered = db.scalar(select(func.count()).select_from(InterviewAnswer).join(
+            InterviewQuestion, InterviewQuestion.id == InterviewAnswer.question_id).where(
+            InterviewQuestion.interview_id == iv.id, func.length(func.trim(InterviewAnswer.text)) > 0)) or 0
+        interview = {"status": iv.status, "invited_at": iv.invited_at.isoformat(), "expires_at": iv.expires_at.isoformat(),
+                     "completed_at": iv.completed_at.isoformat() if iv.completed_at else None,
+                     "questions": total, "answered": answered}
+    return {"id": str(app.id), **tracking_view(app), "interview": interview, "steps": steps}

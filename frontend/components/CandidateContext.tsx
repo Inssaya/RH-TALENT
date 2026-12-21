@@ -46,3 +46,15 @@ export function CandidateProvider({ children }: { children: React.ReactNode }) {
   };
   return <CandidateCtx.Provider value={{ profile, apps, stats, recs, msg, busy, setMsg, run }}>{children}</CandidateCtx.Provider>;
 }
+
+/** The buckets a candidate filters by. "Interviews" counts both the AI interview and the recruiter's interview stage. */
+export const FILTERS: { key: string; label: string; test: (a: CandApp) => boolean }[] = [
+  { key: "all", label: "All", test: () => true },
+  { key: "review", label: "Under review", test: (a) => a.status === "in_review" },
+  { key: "interviews", label: "Interviews", test: (a) => a.status === "interview" || !!a.interview },
+  { key: "offers", label: "Offers", test: (a) => a.status === "offer" || a.status === "retained" },
+  { key: "selected", label: "Selected", test: (a) => a.status === "retained" },
+  { key: "not_selected", label: "Not selected", test: (a) => a.status === "not_retained" },
+  { key: "withdrawn", label: "Withdrawn", test: (a) => a.status === "withdrawn" },
+];
+export const countBy = (apps: CandApp[], key: string) => apps.filter(FILTERS.find((f) => f.key === key)!.test).length;

@@ -425,8 +425,10 @@ def candidate_status(app: Application) -> str:
         return "withdrawn"
     if app.status == "rejected":
         return "in_review" if app.pending_rejection_at else "not_retained"
-    if app.status in ("interview", "offer"):
+    if app.status == "interview":
         return "interview"
+    if app.status == "offer":
+        return "offer"
     if app.status == "hired":
         return "retained"
     return "in_review"

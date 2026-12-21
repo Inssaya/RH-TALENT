@@ -35,7 +35,7 @@ const STATUS_CLS: Record<string, string> = {
   suspended: "bg-red-100 text-red-800",
 };
 export const STATUS_LABEL: Record<string, string> = {
-  new: "New", shortlisted: "AI shortlist", to_contact: "To contact", interview: "Interview", offer: "Offer made",
+  new: "New", shortlisted: "AI shortlist", to_contact: "To contact", interview: "Interview", offer: "Offer received",
   hired: "Hired", rejected: "Rejected", withdrawn: "Withdrawn", in_review: "Under review", not_retained: "Not selected",
   retained: "Selected", draft: "Draft", published: "Published", closed: "Closed", suspended: "Suspended",
 };

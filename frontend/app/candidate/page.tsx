@@ -1,14 +1,14 @@
 "use client";
 import Link from "next/link";
 import { useApp } from "@/components/Providers";
-import { useCandidate } from "@/components/CandidateContext";
+import { countBy, useCandidate } from "@/components/CandidateContext";
 import JobCard from "@/components/JobCard";
-import { EmptyState, PageHeader, Section, Stat } from "@/components/layout";
+import { EmptyState, PageHeader, Section } from "@/components/layout";
 import { Bar, STATUS_LABEL } from "@/components/ui";
 
 // Candidate-facing status buckets (see backend services.candidate_status), in the order they appear
 // in the breakdown below. "accepted"/"rejected" above are just the retained/not_retained counts.
-const STATUS_ORDER = ["in_review", "interview", "retained", "not_retained", "withdrawn"];
+const STATUS_ORDER = ["in_review", "interview", "offer", "retained", "not_retained", "withdrawn"];
 
 // Zero-dependency inline SVG sparkline for the month-over-month trend (no charting library).
 function Sparkline({ data }: { data: { month: string; count: number }[] }) {
@@ -49,12 +49,14 @@ export default function CandidateOverview() {
         </div>
       )}
       {stats && (
-        <Section title={t("My activity")}>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label={t("Total applications")} value={stats.total} />
-            <Stat label={t("This month")} value={stats.this_month} />
-            <Stat label={t("Selected")} value={stats.accepted} />
-            <Stat label={t("Not selected")} value={stats.rejected} />
+        <Section title={t("My applications at a glance")} description={t("Click a number to see those applications.")}>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            {([["all", "Applications"], ["interviews", "Interviews"], ["offers", "Offers"], ["selected", "Selected"], ["not_selected", "Not selected"]] as const).map(([k, label]) => (
+              <Link key={k} href={`/candidate/applications?filter=${k}`} className="card group transition hover:-translate-y-px hover:border-slate-300 hover:shadow-md">
+                <p className="text-xs font-medium text-slate-500">{t(label)}</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums text-ink group-hover:text-brand-700">{countBy(apps, k)}</p>
+              </Link>
+            ))}
           </div>
           {stats.total > 0 && (
             <div className="card grid gap-6 sm:grid-cols-[1fr_auto] sm:items-center">
